@@ -19,6 +19,7 @@ from src.schemas import (
     KeywordsTopKeyword,
     KeywordsTopReel,
 )
+from src.services.company_config_service import today_local
 
 router = APIRouter(prefix="/api/keywords", tags=["keywords"], redirect_slashes=False)
 
@@ -234,9 +235,9 @@ def keywords_metrics(
     rows_with_reel = sum(1 for r in all_rows if r.reel_id is not None and str(r.reel_id).strip())
     unique_reels = len({str(r.reel_id) for r in all_rows if r.reel_id is not None and str(r.reel_id).strip()})
 
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
-    today = datetime.utcnow().date()
+    today = today_local()
     start_day = today - timedelta(days=max(1, int(days)) - 1)
     day_keys = [(start_day + timedelta(days=i)).isoformat() for i in range((today - start_day).days + 1)]
     rows_by_day: dict[str, int] = {d: 0 for d in day_keys}

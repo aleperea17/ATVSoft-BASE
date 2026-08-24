@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-# Rojo ATVMkt (--accent / --red)
+# Rojo ATV (--accent / --red)
 _ATV_RED = (230, 57, 70)
 _ATV_RED_DARK = (183, 28, 28)
 _INK = (24, 24, 27)

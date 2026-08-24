@@ -17,10 +17,10 @@ export function readBackendUserId(): string | null {
 function readSessionToken(): string | null {
   if (typeof window === 'undefined') return null
   return (
-    sessionStorage.getItem('evoluciona_token') ||
     sessionStorage.getItem('access_token') ||
-    sessionStorage.getItem('token') ||
-    sessionStorage.getItem('auth_token')
+    sessionStorage.getItem('auth_token') ||
+    sessionStorage.getItem('evoluciona_token') ||
+    sessionStorage.getItem('token')
   )
 }
 

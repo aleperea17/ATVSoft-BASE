@@ -7,6 +7,8 @@ import { apiFetch } from '@/lib/api'
 import { formatCash } from '@/shared/lib/format-utils'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { formatDateInTimeZone } from '@/shared/lib/tenant-time'
 
 type Reel = {
   id: string
@@ -75,6 +77,7 @@ type SyncStatus = {
 export default function ReelsPage() {
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const [reels, setReels] = useState<Reel[]>([])
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
@@ -141,7 +144,9 @@ export default function ReelsPage() {
   const tokenRenewByLabel = useMemo(() => formatTokenDateAr(tokenExpiresAt), [tokenExpiresAt])
   const tokenSavedAtLabel = useMemo(() => formatTokenDateAr(tokenSavedAt), [tokenSavedAt])
   const authHeaders = () => {
-    const token = typeof window !== 'undefined' ? sessionStorage.getItem('evoluciona_token') : null
+    const token = typeof window !== 'undefined'
+      ? sessionStorage.getItem('access_token') || sessionStorage.getItem('auth_token') || sessionStorage.getItem('evoluciona_token')
+      : null
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
     if (userId) headers['X-User-Id'] = userId
@@ -1224,7 +1229,7 @@ function ReelCard({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-semibold">{title}</div>
-              <div className="text-[11px] text-[var(--text3)] mt-0.5">{formatDateDMY(reel.published_at)}</div>
+              <div className="text-[11px] text-[var(--text3)] mt-0.5">{formatDateDMY(reel.published_at, timezone)}</div>
             </div>
             <div className="flex items-center gap-2">
               {reel.url && (
@@ -1507,16 +1512,11 @@ function formatInt(value: number): string {
   return Math.trunc(n).toLocaleString('es-AR')
 }
 
-/** Fecha de publicación en calendario Argentina (alineado con Instagram AR). */
-function formatDateDMY(value: string | null | undefined): string {
+/** Fecha de publicación en calendario del tenant. */
+function formatDateDMY(value: string | null | undefined, timeZone: string): string {
   if (!value) return 'Sin fecha'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return 'Sin fecha'
-  return new Intl.DateTimeFormat('es-AR', {
-    timeZone: 'America/Argentina/Buenos_Aires',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(d)
+  return formatDateInTimeZone(d, timeZone)
 }
 

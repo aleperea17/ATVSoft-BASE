@@ -6,6 +6,8 @@ import { useToast } from '@/shared/components/toast'
 import { Modal } from '@/shared/components/modal'
 import { formatCash, formatIsoDateDdMmYyyy } from '@/shared/lib/format-utils'
 import { apiFetch } from '@/lib/api'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { addCalendarDaysIso, currentMonthInTimeZone, todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 const REPORTES_PAGE_SIZE = 20
 
@@ -82,13 +84,6 @@ function errMessage(data: unknown): string {
   return 'Error en la solicitud'
 }
 
-function defaultDesde(): string {
-  const d = new Date()
-  d.setDate(d.getDate() - 30)
-  return d.toISOString().split('T')[0]
-}
-
-/** `YYYY-MM` (input month) → primer y último día del mes en calendario local */
 function ymToDesdeHasta(ym: string): { desde: string; hasta: string } | null {
   const m = /^(\d{4})-(\d{2})$/.exec(ym.trim())
   if (!m) return null
@@ -100,11 +95,6 @@ function ymToDesdeHasta(ym: string): { desde: string; hasta: string } | null {
   const d = end.getDate()
   const hasta = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   return { desde, hasta }
-}
-
-function currentYm(): string {
-  const n = new Date()
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
 }
 
 const PDF_MES_OPCIONES: { v: string; nombre: string }[] = [
@@ -229,6 +219,7 @@ function SetterConversacionesDetail({
 }
 
 function ReportDetail({ r }: { r: ReportRow }) {
+  const { reservaCashUsd } = useCompanyConfig()
   if (r.kind === 'setter') {
     return (
       <dl className="grid gap-4 text-[12px] text-[var(--text)]">
@@ -368,9 +359,11 @@ function ReportDetail({ r }: { r: ReportRow }) {
         <dt className="font-bold text-[var(--text)]">Reservas</dt>
         <dd className="font-mono-num text-[var(--text)]">
           {Number(r.reservas) || 0}
-          <span className="ml-1 text-[11px] font-normal text-[var(--text3)]">
-            ({formatCash((Number(r.reservas) || 0) * 300)})
-          </span>
+          {reservaCashUsd > 0 ? (
+            <span className="ml-1 text-[11px] font-normal text-[var(--text3)]">
+              ({formatCash((Number(r.reservas) || 0) * reservaCashUsd)})
+            </span>
+          ) : null}
         </dd>
       </div>
       {r.notas ? (
@@ -385,9 +378,11 @@ function ReportDetail({ r }: { r: ReportRow }) {
 
 export default function TeamHistorialReportesPage() {
   const { ready, userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const { toast } = useToast()
-  const [desde, setDesde] = useState(defaultDesde)
-  const [hasta, setHasta] = useState(() => new Date().toISOString().split('T')[0])
+  const today = todayIsoInTimeZone(timezone)
+  const [desde, setDesde] = useState(() => addCalendarDaysIso(today, -30))
+  const [hasta, setHasta] = useState(today)
   const [roleFilter, setRoleFilter] = useState<ReporteFiltro>('todos')
   const [diaFiltro, setDiaFiltro] = useState('')
   const [page, setPage] = useState(1)
@@ -396,7 +391,7 @@ export default function TeamHistorialReportesPage() {
   const [downloading, setDownloading] = useState(false)
   const [pdfModalOpen, setPdfModalOpen] = useState(false)
   const [pdfMode, setPdfMode] = useState<'mes' | 'rango'>('mes')
-  const [pdfMonth, setPdfMonth] = useState(() => currentYm())
+  const [pdfMonth, setPdfMonth] = useState(() => currentMonthInTimeZone(timezone))
   const [pdfDesdeModal, setPdfDesdeModal] = useState('')
   const [pdfHastaModal, setPdfHastaModal] = useState('')
   const [pdfFiltro, setPdfFiltro] = useState<ReporteFiltro>('todos')
@@ -435,8 +430,8 @@ export default function TeamHistorialReportesPage() {
     const refresh = () => {
       void fetchReports()
     }
-    window.addEventListener('atvmkt-team-reports-changed', refresh)
-    return () => window.removeEventListener('atvmkt-team-reports-changed', refresh)
+    window.addEventListener('atv-team-reports-changed', refresh)
+    return () => window.removeEventListener('atv-team-reports-changed', refresh)
   }, [fetchReports])
 
   const filteredReports = useMemo(() => {
@@ -475,13 +470,13 @@ export default function TeamHistorialReportesPage() {
 
   const openPdfModal = useCallback(() => {
     setPdfMode('mes')
-    const ym = hasta.length >= 7 ? hasta.slice(0, 7) : currentYm()
+    const ym = hasta.length >= 7 ? hasta.slice(0, 7) : currentMonthInTimeZone(timezone)
     setPdfMonth(ym)
     setPdfDesdeModal(desde)
     setPdfHastaModal(hasta)
     setPdfFiltro(roleFilter)
     setPdfModalOpen(true)
-  }, [desde, hasta, roleFilter])
+  }, [desde, hasta, roleFilter, timezone])
 
   const runPdfDownload = useCallback(
     async (desdeStr: string, hastaStr: string) => {
@@ -552,7 +547,7 @@ export default function TeamHistorialReportesPage() {
       }
       toast('Reporte eliminado')
       setDeleteTarget(null)
-      window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+      window.dispatchEvent(new Event('atv-team-reports-changed'))
       await fetchReports()
     } catch {
       toast('No se pudo eliminar el reporte.')

@@ -22,7 +22,11 @@ backend/media/stories/**/*
 backend/media/logo/*
 !backend/media/logo/.gitkeep
 
+# Harnesses locales de prueba (no son la plantilla)
+.tmp-pw/
+
 # IDE / logs
 .env
 .env.local
+frontend/.env.local
 *.log

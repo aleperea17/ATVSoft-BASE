@@ -1,8 +1,9 @@
 'use client'
 
-import { login } from '@/features/auth/services/auth-service'
+import { getSetupStatus, login, type SetupStatus } from '@/features/auth/services/auth-service'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 
 const LABEL_CLASS = 'mb-2 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text3)]'
 const INPUT_CLASS =
@@ -14,6 +15,17 @@ export function LoginPageClient() {
   const router = useRouter()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [setup, setSetup] = useState<SetupStatus | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void getSetupStatus().then((status) => {
+      if (!cancelled) setSetup(status)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -33,6 +45,15 @@ export function LoginPageClient() {
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
+      {setup?.needs_setup ? (
+        <div className="rounded-lg border border-[var(--border2)] bg-[var(--bg3)] px-4 py-3 text-center text-[13px] text-[var(--text2)]">
+          Todavía no hay usuarios.{' '}
+          <Link href="/signup" className="font-semibold text-[var(--accent)] hover:underline">
+            Crear la primera cuenta
+          </Link>
+        </div>
+      ) : null}
+
       <div>
         <label htmlFor="username" className={LABEL_CLASS}>
           Usuario
@@ -76,6 +97,14 @@ export function LoginPageClient() {
       <button type="submit" disabled={pending} className={CTA_CLASS}>
         {pending ? 'Cargando…' : 'Iniciar sesion'}
       </button>
+
+      {setup && !setup.needs_setup && setup.extra_signup_allowed ? (
+        <p className="text-center text-[12px] text-[var(--text3)]">
+          <Link href="/signup" className="text-[var(--accent)] hover:underline">
+            Crear cuenta (requiere clave de administrador)
+          </Link>
+        </p>
+      ) : null}
     </form>
   )
 }

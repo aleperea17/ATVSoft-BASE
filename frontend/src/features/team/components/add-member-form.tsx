@@ -4,12 +4,13 @@ import { useState } from 'react'
 
 type Props = {
   role: string
+  initialName?: string
   onAdd: (name: string, role: string) => void | Promise<void>
   onCancel: () => void
 }
 
-export function AddMemberForm({ role, onAdd, onCancel }: Props) {
-  const [name, setName] = useState('')
+export function AddMemberForm({ role, initialName = '', onAdd, onCancel }: Props) {
+  const [name, setName] = useState(initialName)
   const [pending, setPending] = useState(false)
   return (
     <div>

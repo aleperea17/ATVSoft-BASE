@@ -30,7 +30,7 @@ export type Lead = {
   program_offered: string | null
   /** Programa ofrecido en la llamada (BD `programada_ofrecido_llamada`); no usado en facturación. */
   programada_ofrecido_llamada: string | null
-  /** Precio en euros del catálogo en BD (GET /leads); mismo criterio que Ajustes → Programas. */
+  /** Precio en USD del catálogo en BD (GET /leads); mismo criterio que Ajustes → Programas. */
   program_price_usd?: number | null
   revenue: number
   payment: number
@@ -39,6 +39,8 @@ export type Lead = {
   contrato_pendiente?: boolean
   closer: string | null
   setter: string | null
+  setter_member_id?: number | null
+  closer_member_id?: number | null
   notes: string | null
   date: string
   month: string | null
@@ -95,6 +97,7 @@ export type FilterConfig = {
 }
 
 export const STATUS_COLORS: Record<string, string> = {
+  Agendado: '#38BDF8',
   Cerrado: '#4ADE80',
   Seguimiento: '#60A5FA',
   'Seña': '#FBBF24',
@@ -106,15 +109,11 @@ export const STATUS_COLORS: Record<string, string> = {
 
 export const AVATAR_COLORS: Record<string, string> = {}
 
-export const PROGRAM_COLORS: Record<string, string> = {
-  Boost: '#F59E0B',
-  Advantage: '#3B82F6',
-  Mentoria: '#22C55E',
-}
+export const PROGRAM_COLORS: Record<string, string> = {}
 
-export const STATUS_OPTIONS = ['Pendiente', 'Seguimiento', 'Seña', 'Cerrado', 'No show', 'Re-agenda', 'Descalificado']
+export const STATUS_OPTIONS = ['Agendado', 'Pendiente', 'Seguimiento', 'Seña', 'Cerrado', 'No show', 'Re-agenda', 'Descalificado']
 export const AVATAR_OPTIONS: string[] = ['']
-export const PROGRAM_OPTIONS = ['', 'Boost', 'Advantage', 'Mentoria']
+export const PROGRAM_OPTIONS = ['']
 export const ORIGIN_OPTIONS = ['Referido', 'Setter', 'Youtube', 'Lead viejo (seguimiento)'] as const
 
 export const AGENDO_EN_OPTIONS = ['Chat', 'Youtube'] as const
@@ -131,7 +130,7 @@ export const ORIGIN_COLORS: Record<string, string> = {
   'Lead viejo (seguimiento)': '#A855F7',
 }
 
-export const STATUS_TABS = ['Todos', 'Cerrados', 'Seguimiento', 'No show', 'Pendiente', 'Descalificado']
+export const STATUS_TABS = ['Todos', 'Agendado', 'Cerrados', 'Seguimiento', 'No show', 'Pendiente', 'Descalificado']
 
 function normStatusKey(s: string): string {
   return s
@@ -166,6 +165,9 @@ export function canonicalLeadStatus(raw: string | null | undefined): string {
     'no asistió': 'No show',
     pendiente: 'Pendiente',
     pending: 'Pendiente',
+    agendado: 'Agendado',
+    scheduled: 'Agendado',
+    booked: 'Agendado',
     descalificado: 'Descalificado',
     disqualificado: 'Descalificado',
     disqualified: 'Descalificado',
@@ -189,7 +191,7 @@ export const CLOSER_COLORS: Record<string, string> = {
   _default: '#8B5CF6',
 }
 
-/** Opciones de «Prog. ofrecido»: definidas en Ajustes → Programas (fallback: PROGRAM_OPTIONS). */
+/** Opciones de «Prog. ofrecido»: definidas en Ajustes → Programas. */
 export function buildColumns(
   setterNames: string[],
   closerNames: string[],
@@ -231,7 +233,7 @@ export function buildColumns(
     { key: 'call_link', label: 'Link de llamada', width: 130, type: 'link', editable: true, defaultVisible: true },
     { key: 'dolores_llamada', label: 'Dolores llamada', width: 200, type: 'text', editable: true, defaultVisible: false },
     { key: 'razon_compra', label: 'Razón compra', width: 100, type: 'text', editable: true, defaultVisible: false },
-    { key: 'objetivo', label: 'Disponibilidad', title: '¿Tienes mínimo una hora al día para invertirle a la mentoría?', width: 140, type: 'text', editable: true, defaultVisible: true },
+    { key: 'objetivo', label: 'Disponibilidad', title: '¿Tenés mínimo una hora al día para invertirle al programa?', width: 140, type: 'text', editable: true, defaultVisible: true },
     { key: 'reto_actual', label: 'Reto actual', width: 120, type: 'text', editable: true, defaultVisible: true },
     { key: 'ingresos_lead', label: 'Ingresos', width: 160, type: 'text', editable: false, defaultVisible: true },
     { key: 'ingresos_mensuales', label: 'Ingresos lead ($)', width: 130, type: 'currency', editable: true, defaultVisible: false },

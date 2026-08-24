@@ -21,8 +21,14 @@ from src.controllers.webhook_controller import (
     _parse_calendly_start_time,
 )
 from src.db_query_utils import rows_for_user
-from src.lead_display_utils import compute_dias_para_agendar
+from src.lead_display_utils import (
+    compute_dias_para_agendar,
+    fill_str_if_empty,
+    lead_status_is_open_for_sync,
+    set_status_agendado_if_open,
+)
 from src.models import ApiConnection, Lead
+from src.team_member_match import apply_external_role_name, members_for_user
 
 router = APIRouter(prefix="/calendly", tags=["calendly"], redirect_slashes=False)
 
@@ -366,6 +372,22 @@ def _fetch_event_invitees(
     return invitees
 
 
+def _calendly_host_name(event: dict[str, Any] | None) -> str:
+    """Nombre del anfitrión (event_memberships). Es el closer de la llamada, no un alias interno."""
+    if not isinstance(event, dict):
+        return ""
+    memberships = event.get("event_memberships") or []
+    if not isinstance(memberships, list):
+        return ""
+    for member in memberships:
+        if not isinstance(member, dict):
+            continue
+        n = str(member.get("user_name") or "").strip()
+        if n:
+            return n
+    return ""
+
+
 @db_session
 def _apply_invitee_to_lead(
     user_id: int,
@@ -375,6 +397,7 @@ def _apply_invitee_to_lead(
     call_at: datetime | None,
     agendo_at: datetime | None,
     form_fields: dict[str, str] | None = None,
+    closer_name: str | None = None,
 ) -> str:
     """Returns 'created' or 'updated'."""
     display_name = name.strip() or (email.split("@")[0] if email else "Invitado Calendly")
@@ -383,18 +406,21 @@ def _apply_invitee_to_lead(
 
     if row is not None:
         if display_name:
-            row.nombre = display_name
+            row.nombre = fill_str_if_empty(row.nombre, display_name)
         if email:
-            row.email = email
+            row.email = fill_str_if_empty(row.email, email)
             row.notas = _merge_calendly_email_notas(row.notas, email)
-        if call_at is not None:
-            row.call = call_at
-        if agendo_at is not None:
-            row.agendo = agendo_at
-        row.status = "Agendado"
-        row.agendo_en = "Calendly"
-        _apply_calendly_form_fields(row, fields)
-        row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+        if lead_status_is_open_for_sync(row.status):
+            if call_at is not None:
+                row.call = call_at
+            if agendo_at is not None and row.agendo is None:
+                row.agendo = agendo_at
+            set_status_agendado_if_open(row)
+            if not (row.agendo_en or "").strip():
+                row.agendo_en = "Calendly"
+            _apply_calendly_form_fields(row, fields)
+            row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+        apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
         return "updated"
 
     notas_parts: list[str] = []
@@ -414,6 +440,7 @@ def _apply_invitee_to_lead(
         agendo_en="Calendly",
     )
     _apply_calendly_form_fields(row, fields)
+    apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
     return "created"
 
 
@@ -528,6 +555,7 @@ def _run_calendly_sync(
             if not event_uuid:
                 continue
             start_dt = _parse_calendly_start_time(str(event.get("start_time") or ""))
+            host_name = _calendly_host_name(event)
             if invitee_request_count > 0:
                 time.sleep(_INVITEE_REQUEST_DELAY_S)
             invitee_request_count += 1
@@ -549,6 +577,7 @@ def _run_calendly_sync(
                         "call_at": start_dt,
                         "agendo_at": _parse_calendly_start_time(str(invitee.get("created_at") or "")),
                         "form_fields": _extract_calendly_form_fields(invitee, invitee),
+                        "closer_name": host_name,
                     }
                 )
 
@@ -560,6 +589,7 @@ def _run_calendly_sync(
             call_at=item["call_at"],
             agendo_at=item["agendo_at"],
             form_fields=item.get("form_fields") or {},
+            closer_name=item.get("closer_name") or "",
         )
         if result == "created":
             created += 1

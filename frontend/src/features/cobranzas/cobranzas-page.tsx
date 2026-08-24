@@ -111,7 +111,7 @@ export function CobranzasPage() {
     return <div className="py-12 text-center text-[var(--text3)]">Iniciá sesión para ver cobranzas.</div>
   }
   if (!data) {
-    return <div className="py-12 text-center text-[var(--text3)]">Sin datos.</div>
+    return <div className="py-12 text-center text-[var(--text3)]">No se pudo cargar la vista de cobranzas.</div>
   }
 
   const s = data.summary

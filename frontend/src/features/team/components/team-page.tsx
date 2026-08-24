@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
@@ -54,6 +54,7 @@ function errMessage(data: unknown): string {
 
 export function TeamPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { reservaCashUsd, modules } = useCompanyConfig()
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
   const [setters, setSetters] = useState<ApiTeamMember[]>([])
@@ -78,7 +79,11 @@ export function TeamPage() {
       const [mRes, dRes, analyticsBundle] = await Promise.all([
         apiFetch('/team/members'),
         apiFetch(`/team/dashboard?month=${encodeURIComponent(month)}`),
-        getLeadsAnalytics(month).catch(() => null),
+        getLeadsAnalytics(month, {
+          reservaCashUsd,
+          includeReels: modules.moduleReels,
+          includeStories: modules.moduleHistorias,
+        }).catch(() => null),
       ])
       if (!mRes.ok) {
         toast(errMessage(await mRes.json().catch(() => ({}))))
@@ -112,7 +117,7 @@ export function TeamPage() {
     } finally {
       setLoading(false)
     }
-  }, [month, ready, toast, userId])
+  }, [month, ready, toast, userId, reservaCashUsd, modules.moduleReels, modules.moduleHistorias])
 
   useEffect(() => {
     void fetchData()
@@ -122,10 +127,10 @@ export function TeamPage() {
     const refresh = () => {
       void fetchData()
     }
-    window.addEventListener('atvmkt-team-reports-changed', refresh)
+    window.addEventListener('atv-team-reports-changed', refresh)
     window.addEventListener('offered-programs-updated', refresh)
     return () => {
-      window.removeEventListener('atvmkt-team-reports-changed', refresh)
+      window.removeEventListener('atv-team-reports-changed', refresh)
       window.removeEventListener('offered-programs-updated', refresh)
     }
   }, [fetchData])

@@ -34,6 +34,7 @@ def init_db() -> None:
     import src.models  # noqa: F401 — registrar entidades Pony antes del mapping
 
     db.generate_mapping(create_tables=False, check_tables=False)
+    db.create_tables(check_tables=True)
 
     with db_session:
         for col, tipo in [
@@ -163,6 +164,51 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_lead_payment_lead_id ON lead_payment (lead_id)
         """)
 
-    db.create_tables(check_tables=True)
+        try:
+            db.execute("""
+                ALTER TABLE lead
+                ADD COLUMN IF NOT EXISTS setter_member_id INTEGER
+            """)
+            db.execute("""
+                ALTER TABLE lead
+                ADD COLUMN IF NOT EXISTS closer_member_id INTEGER
+            """)
+        except Exception:
+            pass
+
+        try:
+            for table in ("companyconfig", '"CompanyConfig"'):
+                db.execute(f"""
+                    ALTER TABLE {table}
+                    ADD COLUMN IF NOT EXISTS timezone VARCHAR NOT NULL DEFAULT 'America/Argentina/Buenos_Aires'
+                """)
+                db.execute(f"""
+                    ALTER TABLE {table}
+                    ADD COLUMN IF NOT EXISTS reserva_cash_usd DOUBLE PRECISION NOT NULL DEFAULT 0
+                """)
+                db.execute(f"""
+                    ALTER TABLE {table}
+                    ADD COLUMN IF NOT EXISTS call_reports_password VARCHAR DEFAULT ''
+                """)
+                for col in (
+                    "module_reels",
+                    "module_historias",
+                    "module_youtube",
+                    "module_bio",
+                    "module_keywords",
+                    "module_marketing_dashboard",
+                ):
+                    db.execute(f"""
+                        ALTER TABLE {table}
+                        ADD COLUMN IF NOT EXISTS {col} BOOLEAN NOT NULL DEFAULT TRUE
+                    """)
+        except Exception:
+            pass
+
+    from src.services.company_config_service import ensure_company_config
+    from src.team_member_match import backfill_lead_member_ids
+
+    ensure_company_config()
+    backfill_lead_member_ids()
 
     print(f"[db] Base de datos lista ({time.time() - t0:.1f}s)")

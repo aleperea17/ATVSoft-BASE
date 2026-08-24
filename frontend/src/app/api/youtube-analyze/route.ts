@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const prompt = `Analiza este video de YouTube de un creador de contenido que vende high-ticket (coaching/mentoria).
+    const prompt = `Analiza este video de YouTube de un creador de contenido que vende programas o servicios de alto ticket.
 
 ${contextText}
 

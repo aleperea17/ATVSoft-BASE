@@ -17,6 +17,7 @@ from src.services.payment_service import (
     delete_payment,
     get_cobranzas_view,
     list_payments_for_lead,
+    list_payments_for_month,
     patch_contrato,
     patch_payment,
     patch_vencimiento,
@@ -64,6 +65,14 @@ def list_pagos(
     lead_id: int = Query(..., ge=1),
 ) -> list[LeadPaymentOut]:
     return list_payments_for_lead(_parse_uid(user_id), lead_id)
+
+
+@router.get("/pagos-mes", response_model=list[LeadPaymentOut])
+def list_pagos_mes(
+    user_id: Annotated[str, Depends(require_user_id)],
+    month: str = Query(..., description="YYYY-MM"),
+) -> list[LeadPaymentOut]:
+    return list_payments_for_month(_parse_uid(user_id), month)
 
 
 @router.post("/pagos", response_model=LeadPaymentOut)

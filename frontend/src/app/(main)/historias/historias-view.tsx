@@ -1,13 +1,14 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { formatCash } from '@/shared/lib/format-utils'
 import { Line } from '@/shared/components/charts-lazy'
 import { apiFetch, formatApiDetail } from '@/lib/api'
 import { resolveMediaUrl } from '@/shared/lib/backend-public-url'
+import { todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 type StorySlide = {
   id: number
@@ -122,6 +123,7 @@ function dedupeSlidesByInstagramId(slides: StorySlide[]): StorySlide[] {
 
 export default function HistoriasPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { timezone } = useCompanyConfig()
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
   const [sequences, setSequences] = useState<StorySequence[]>([])
@@ -147,7 +149,9 @@ export default function HistoriasPage() {
   const [analyzing, setAnalyzing] = useState(false)
   const [showManualForm, setShowManualForm] = useState(false)
   const authHeaders = () => {
-    const token = typeof window !== 'undefined' ? sessionStorage.getItem('evoluciona_token') : null
+    const token = typeof window !== 'undefined'
+      ? sessionStorage.getItem('access_token') || sessionStorage.getItem('auth_token') || sessionStorage.getItem('evoluciona_token')
+      : null
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
     if (userId) headers['X-User-Id'] = userId
@@ -451,7 +455,7 @@ export default function HistoriasPage() {
         const seqPositions: number[] = data.sequencePositions || []
         const allDescs: string[] = data.allSlides || data.slides || []
         const total = data.totalStoriesInGrid || allDescs.length
-        setForm(prev => ({ ...prev, dolor: data.dolor || '', fecha: prev.fecha || new Date().toISOString().split('T')[0] }))
+        setForm(prev => ({ ...prev, dolor: data.dolor || '', fecha: prev.fecha || todayIsoInTimeZone(timezone) }))
         if (Array.isArray(data.angulos) && data.angulos[0]) {
           setForm((prev) => ({ ...prev, angulo: String(data.angulos[0]) }))
         }

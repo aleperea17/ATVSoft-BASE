@@ -9,34 +9,38 @@ import {
 } from '@/features/leads/services/fathom-service'
 import { analyzeTranscript } from '@/features/leads/services/fathom-transcript-analyzer'
 
-const FALLBACK_WEBHOOK_SECRET = 'whsec_xiN17sPevK2D7Vja6mFOx1fCamo1NZq0'
-const FALLBACK_CALENDLY_TOKEN = 'cal_wh_8f3a2b9d7e1c4056a9d2e8f7b3c1a5d4'
-const FALLBACK_FATHOM_API_KEY = 'ffOfFvEQn1xVH-umy__wHw.jeULAda2DYOgLgrrf-LcUYCbfgpp5DnXHRhMpzGT0WU'
+function envOrNull(name: string): string | null {
+  const value = process.env[name]?.trim()
+  return value ? value : null
+}
 
-function getFathomCredentials() {
-  return {
-    webhookSecret: process.env.FATHOM_WEBHOOK_SECRET || FALLBACK_WEBHOOK_SECRET,
-    calendlyToken: process.env.CALENDLY_WEBHOOK_TOKEN || FALLBACK_CALENDLY_TOKEN,
-    fathomApiKey: process.env.FATHOM_API_KEY || FALLBACK_FATHOM_API_KEY,
-  }
+function missingEnvResponse(name: string) {
+  return NextResponse.json(
+    {
+      error: `Falta la variable de entorno ${name}. Configurala en .env.local; no hay valor por defecto.`,
+    },
+    { status: 503 },
+  )
 }
 
 export async function POST(request: Request) {
   try {
+    const webhookSecret = envOrNull('FATHOM_WEBHOOK_SECRET')
+    const fathomApiKey = envOrNull('FATHOM_API_KEY')
+    if (!webhookSecret) return missingEnvResponse('FATHOM_WEBHOOK_SECRET')
+    if (!fathomApiKey) return missingEnvResponse('FATHOM_API_KEY')
+
     const rawBody = await request.text()
     const webhookId = request.headers.get('webhook-id') || ''
     const webhookTimestamp = request.headers.get('webhook-timestamp') || ''
     const webhookSignature = request.headers.get('webhook-signature') || ''
-
-    const creds = getFathomCredentials()
 
     if (webhookId && webhookTimestamp && webhookSignature) {
       if (!isTimestampValid(webhookTimestamp)) {
         return NextResponse.json({ error: 'Timestamp too old' }, { status: 401 })
       }
       if (
-        creds.webhookSecret &&
-        !verifyFathomWebhook(rawBody, webhookId, webhookTimestamp, webhookSignature, creds.webhookSecret)
+        !verifyFathomWebhook(rawBody, webhookId, webhookTimestamp, webhookSignature, webhookSecret)
       ) {
         return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
       }
@@ -59,7 +63,7 @@ export async function POST(request: Request) {
       transcript = payload.transcript.map(t => `${t.speaker_name}: ${t.text}`).join('\n')
     } else {
       try {
-        transcript = await getFathomTranscript(payload.url, creds.fathomApiKey)
+        transcript = await getFathomTranscript(payload.url, fathomApiKey)
       } catch {
         return NextResponse.json({ success: true, lead_id: null, action: 'link_updated_no_transcript' })
       }

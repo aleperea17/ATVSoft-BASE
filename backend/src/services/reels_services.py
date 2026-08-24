@@ -8,7 +8,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, time as dt_time, timezone
-from zoneinfo import ZoneInfo
 
 import certifi
 from fastapi import HTTPException
@@ -25,10 +24,10 @@ from src.services.lead_stats_utils import (
     load_user_agenda_stats,
     load_user_keyword_lead_counts,
 )
+from src.services.company_config_service import get_tenant_tz
 
 logger = logging.getLogger(__name__)
 
-AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 _sync_lock = threading.Lock()
 _sync_states: dict[str, dict[str, int | str]] = {}
 _sync_tasks: dict[str, asyncio.Task] = {}
@@ -153,11 +152,11 @@ class ReelsServices:
     def _month_key_ar(cls, dt: datetime | None) -> str | None:
         if dt is None:
             return None
-        return cls._as_utc(dt).astimezone(AR_TZ).strftime("%Y-%m")
+        return cls._as_utc(dt).astimezone(get_tenant_tz()).strftime("%Y-%m")
 
     def _store_publication_utc(self, value: datetime) -> datetime:
         if value.tzinfo is None:
-            value = value.replace(tzinfo=AR_TZ)
+            value = value.replace(tzinfo=get_tenant_tz())
         return value.astimezone(timezone.utc)
 
     def _is_user_sync_running(self, user_id: str) -> bool:
@@ -989,18 +988,18 @@ AND lower(trim(both from coalesce(r.keyword, ''))) = lower($kw)"""
                     except Exception:
                         continue
 
-                    pub_ar = published_at.astimezone(AR_TZ)
+                    pub_ar = published_at.astimezone(get_tenant_tz())
                     if sync_by_date and date_from is not None:
-                        lower = date_from.astimezone(AR_TZ) if date_from.tzinfo else date_from.replace(tzinfo=AR_TZ)
+                        lower = date_from.astimezone(get_tenant_tz()) if date_from.tzinfo else date_from.replace(tzinfo=get_tenant_tz())
                         if pub_ar < lower:
                             stop_pagination = True
                             break
                         if date_to is not None:
-                            upper = date_to.astimezone(AR_TZ) if date_to.tzinfo else date_to.replace(tzinfo=AR_TZ)
+                            upper = date_to.astimezone(get_tenant_tz()) if date_to.tzinfo else date_to.replace(tzinfo=get_tenant_tz())
                             if pub_ar > upper:
                                 continue
                     elif date_to is not None:
-                        upper = date_to.astimezone(AR_TZ) if date_to.tzinfo else date_to.replace(tzinfo=AR_TZ)
+                        upper = date_to.astimezone(get_tenant_tz()) if date_to.tzinfo else date_to.replace(tzinfo=get_tenant_tz())
                         if pub_ar > upper:
                             continue
 

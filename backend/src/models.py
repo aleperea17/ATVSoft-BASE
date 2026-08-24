@@ -14,10 +14,24 @@ class AuthUser(db.Entity):
 class CompanyConfig(db.Entity):
     """Configuración pública de marca (singleton id=1)."""
 
+    _table_ = "companyconfig"
+
     id = PrimaryKey(int)
     company_name = Required(str)
     company_tagline = Optional(str, default="")
     logo_url = Optional(str, default="")
+    # IANA: America/Argentina/Buenos_Aires | Europe/Madrid
+    timezone = Required(str, default="America/Argentina/Buenos_Aires")
+    # Cash por reserva declarada en reportes closer. 0 = no imputar.
+    reserva_cash_usd = Required(float, default=0)
+    # Vacío = usar CALL_REPORTS_VIEW_PASSWORD de env; ambos vacíos = gate apagado.
+    call_reports_password = Optional(str, default="")
+    module_reels = Required(bool, default=True)
+    module_historias = Required(bool, default=True)
+    module_youtube = Required(bool, default=True)
+    module_bio = Required(bool, default=True)
+    module_keywords = Required(bool, default=True)
+    module_marketing_dashboard = Required(bool, default=True)
     updated_at = Optional(datetime)
 
 
@@ -135,14 +149,13 @@ class MasterList(db.Entity):
 
 
 class OfferedProgram(db.Entity):
-    """Programas ofrecibles en leads (nombre + precio en euros para facturación)."""
+    """Programas ofrecibles en leads (nombre + precio en USD)."""
 
     _table_ = "offered_program"
 
     id = PrimaryKey(int, auto=True)
     user_id = Required(int, index=True)
     name = Required(str)
-    # `price_usd` guarda euros (EUR). No renombrar: el nombre es legado.
     price_usd = Required(float, default=0)
     sort_order = Required(int, default=0)
     created_at = Required(datetime, default=lambda: datetime.utcnow())
@@ -189,9 +202,11 @@ class Lead(db.Entity):
     dias_para_agendar = Optional(int)
     call = Optional(datetime)
     link_llamada = Optional(str, default="")
-    # Negocio (setter/closer = nombre en `teammember`, texto libre para compatibilidad)
+    # Negocio (setter/closer = nombre para display; *_member_id para agrupar)
     setter = Optional(str, default="")
     closer = Optional(str, default="")
+    setter_member_id = Optional(int)
+    closer_member_id = Optional(int)
     dolores_setting = Optional(str, default="")
     ingresos_lead = Optional(float, default=0)
     ingresos_rango = Optional(str, default="")
@@ -204,7 +219,7 @@ class Lead(db.Entity):
     programa_ofrecido = Optional(str, default="")
     programada_ofrecido_llamada = Optional(str, default="")
     # Ventas. `pago` y `debe` son derivados de `lead_payment` + precio efectivo.
-    # Montos en euros. `debe` es NULL si contrato_pendiente (no confundir con 0).
+    # Montos en USD. `debe` es NULL si contrato_pendiente (no confundir con 0).
     pago = Optional(float, default=0)
     debe = Optional(float)
     precio_contrato = Optional(float)

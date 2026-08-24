@@ -1,12 +1,12 @@
 """Cobranzas v1: cobros individuales y recálculo de pago/debe.
 
-Montos en euros. `offered_program.price_usd` también es EUR (nombre legado).
+Montos en USD. `offered_program.price_usd` es USD.
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime, timedelta
+import unicodedata
 
 from fastapi import HTTPException
 from pony.orm import ObjectNotFound, db_session
@@ -27,22 +27,36 @@ from src.schemas import (
     LeadPaymentPatchRequest,
     VencimientoPatchRequest,
 )
+from src.services.company_config_service import today_local
 from src.services.programs_services import (
     build_program_norm_price_map,
     program_price_usd_for_prog_raw,
 )
+from src.team_member_match import display_role_name, resolve_member_id
 
 FALLBACK_MEMBER_NAME = "Sin asignar"
-# Sin campo de zona en el tenant (AuthUser / CompanyConfig). Lorena opera en España.
-TENANT_TZ_NAME = "Europe/Madrid"
-try:
-    TENANT_TZ = ZoneInfo(TENANT_TZ_NAME)
-except ZoneInfoNotFoundError:
-    TENANT_TZ = timezone(timedelta(hours=1))
+
+# En "Sin contrato": Cerrado / Seña (o ya cobrado) sin precio_contrato.
+# Pendiente / Agendado / No show / Descalificado no ensucian la vista.
+_SIN_CONTRATO_STATUS_KEYS = frozenset({"cerrado", "sena"})
 
 
-def today_local() -> date:
-    return datetime.now(TENANT_TZ).date()
+def _status_lookup_key(raw: str | None) -> str:
+    t = unicodedata.normalize("NFD", (raw or "").strip().casefold())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
+def lead_needs_contract_definition(lead: Lead, pagado: float = 0) -> bool:
+    """True si el lead debe listarse en Cobranzas → Sin contrato."""
+    if bool(getattr(lead, "contrato_pendiente", False)):
+        return True
+    override = getattr(lead, "precio_contrato", None)
+    if override is not None and float(override) > 0:
+        return False
+    if float(pagado or 0) > 0:
+        return True
+    status_key = _status_lookup_key(getattr(lead, "status", None) or getattr(lead, "estado", None))
+    return status_key in _SIN_CONTRATO_STATUS_KEYS
 
 
 def vencimiento_estado(due: date | None, today: date | None = None) -> str:
@@ -71,7 +85,7 @@ def sum_payments_for_lead(uid: int, lead_id: int) -> float:
 
 
 def catalog_suggestion(lead: Lead, norm_prices: dict[str, float]) -> float | None:
-    """Precio de catálogo (euros). Solo sugerencia al crear/definir contrato; no manda sobre la deuda."""
+    """Precio de catálogo (USD). Solo sugerencia al crear/definir contrato; no manda sobre la deuda."""
     catalog = program_price_usd_for_prog_raw(norm_prices, lead.programa_ofrecido)
     if catalog is not None and catalog > 0:
         return float(catalog)
@@ -253,6 +267,27 @@ def list_payments_for_lead(uid: int, lead_id: int) -> list[LeadPaymentOut]:
         return [_payment_to_out(r, names) for r in rows]
 
 
+def list_payments_for_month(uid: int, month: str) -> list[LeadPaymentOut]:
+    parts = (month or "").strip().split("-", 1)
+    if len(parts) != 2:
+        raise HTTPException(status_code=400, detail="month inválido (usar YYYY-MM).")
+    try:
+        year, mon = int(parts[0]), int(parts[1])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail="month inválido (usar YYYY-MM).") from e
+    if mon < 1 or mon > 12:
+        raise HTTPException(status_code=400, detail="month inválido (usar YYYY-MM).")
+    with db_session:
+        names = _member_nombre_map(uid)
+        rows = [
+            p
+            for p in rows_for_user(LeadPayment, uid)
+            if p.fecha_cobro is not None and p.fecha_cobro.year == year and p.fecha_cobro.month == mon
+        ]
+        rows.sort(key=lambda r: (r.fecha_cobro, r.id), reverse=True)
+        return [_payment_to_out(r, names) for r in rows]
+
+
 def patch_contrato(uid: int, lead_id: int, body: ContratoPatchRequest) -> CobranzasLeadRow:
     data = body.model_dump(exclude_unset=True)
     if not data:
@@ -294,13 +329,13 @@ def _last_payment_date(uid: int, lead_id: int) -> date | None:
 
 
 def _closer_member_id(lead: Lead, members: list[TeamMember]) -> int | None:
-    closer = (lead.closer or "").strip().casefold()
-    if not closer:
-        return None
-    for m in members:
-        if (m.nombre or "").strip().casefold() == closer:
-            return int(m.id)
-    return None
+    stored = getattr(lead, "closer_member_id", None)
+    if stored:
+        return int(stored)
+    resolved = resolve_member_id(lead.closer, members, preferred_rol="closer")
+    if resolved:
+        lead.closer_member_id = resolved
+    return resolved
 
 
 def _lead_to_view_row(
@@ -316,7 +351,7 @@ def _lead_to_view_row(
     effective, source = resolve_effective_contract(lead)
     if pending:
         effective, source = None, None
-    closer_mid = None
+    closer_mid = int(lead.closer_member_id) if getattr(lead, "closer_member_id", None) else None
     if members is not None:
         closer_mid = _closer_member_id(lead, members)
     last = _last_payment_date(uid, lid)
@@ -337,7 +372,7 @@ def _lead_to_view_row(
         debe=None if debe_val is None else float(debe_val),
         saldo_a_favor=float(getattr(lead, "saldo_a_favor", 0) or 0),
         ultimo_cobro=last.isoformat() if last else None,
-        closer=(lead.closer or "").strip() or None,
+        closer=display_role_name(lead.closer, closer_mid, names),
         closer_member_id=closer_mid,
         contrato_pendiente=pending,
         proximo_vencimiento=due.isoformat() if due else None,
@@ -365,7 +400,7 @@ def get_cobranzas_view(uid: int) -> CobranzasViewResponse:
         for lead in leads:
             row = _lead_to_view_row(lead, prices, names, members, today)
             total_cobrado += float(row.pagado or 0)
-            if row.contrato_pendiente:
+            if lead_needs_contract_definition(lead, row.pagado):
                 sin_contrato.append(row)
                 continue
             if row.debe is not None and row.debe > 0:

@@ -14,8 +14,14 @@ from pony.orm import ObjectNotFound, db_session
 from pydantic import BaseModel, Field
 
 from src.db_query_utils import rows_for_user
-from src.lead_display_utils import compute_dias_para_agendar
+from src.lead_display_utils import (
+    compute_dias_para_agendar,
+    fill_str_if_empty,
+    lead_status_is_open_for_sync,
+    set_status_agendado_if_open,
+)
 from src.models import ApiConnection, Lead
+from src.team_member_match import apply_external_role_name, members_for_user
 
 router = APIRouter(prefix="/ghl", tags=["ghl"], redirect_slashes=False)
 
@@ -210,6 +216,47 @@ def _fetch_contacts_with_appointments(
 ) -> list[dict[str, Any]]:
     return list(_iter_contacts_with_appointments(client, token, location_id, calendar_id, month))
 
+
+def _ghl_person_name(*sources: Any) -> str:
+    """Nombre de usuario asignado en GHL. No usa IDs ni nombres de calendario."""
+    keys = (
+        "assigned_user_name",
+        "assignedUserName",
+        "assignedToName",
+        "assigned_to_name",
+        "userName",
+        "user_name",
+        "fullName",
+        "full_name",
+    )
+    nest_keys = ("assignedUser", "assigned_user", "assignedToUser", "user")
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for k in keys:
+            v = str(src.get(k) or "").strip()
+            if v:
+                return v
+        for nest in nest_keys:
+            inner = src.get(nest)
+            if isinstance(inner, dict):
+                n = str(
+                    inner.get("name")
+                    or inner.get("fullName")
+                    or inner.get("firstName")
+                    or ""
+                ).strip()
+                if n:
+                    last = str(inner.get("lastName") or "").strip()
+                    return f"{n} {last}".strip() if last and last.casefold() not in n.casefold() else n
+            elif isinstance(inner, str) and " " in inner.strip():
+                return inner.strip()
+        assigned = str(src.get("assignedTo") or src.get("assigned_to") or "").strip()
+        if assigned and " " in assigned:
+            return assigned
+    return ""
+
+
 @db_session
 def _apply_appointment_to_lead(
     user_id: int,
@@ -220,6 +267,7 @@ def _apply_appointment_to_lead(
     call_at: datetime | None,
     agendo_at: datetime | None,
     ghl_contact_id: str,
+    closer_name: str | None = None,
 ) -> str:
     """Upsert lead por email o ghl_contact_id. Returns 'created' o 'updated'."""
     display_name = name.strip() or (email.split("@")[0] if email else "Lead GHL")
@@ -242,16 +290,21 @@ def _apply_appointment_to_lead(
 
     if row is not None:
         if display_name:
-            row.nombre = display_name
+            row.nombre = fill_str_if_empty(row.nombre, display_name)
         if email:
-            row.email = email
-        if call_at is not None:
-            row.call = call_at
-        if agendo_at is not None:
-            row.agendo = agendo_at
-        row.status = "Agendado"
-        row.agendo_en = "GHL"
-        row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+            row.email = fill_str_if_empty(row.email, email)
+        if phone:
+            row.telefono = fill_str_if_empty(row.telefono, phone)
+        if lead_status_is_open_for_sync(row.status):
+            if call_at is not None:
+                row.call = call_at
+            if agendo_at is not None and row.agendo is None:
+                row.agendo = agendo_at
+            set_status_agendado_if_open(row)
+            if not (row.agendo_en or "").strip():
+                row.agendo_en = "GHL"
+            row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+        apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
         return "updated"
 
     # Crear nuevo lead con todos los campos requeridos
@@ -260,7 +313,7 @@ def _apply_appointment_to_lead(
         notas_parts.append(f"GHL contact_id: {ghl_contact_id}")
 
     now = datetime.utcnow()
-    Lead(
+    row = Lead(
         user_id=user_id,
         nombre=display_name,
         email=email or "",
@@ -274,6 +327,7 @@ def _apply_appointment_to_lead(
         agendo_en="GHL",
         dias_para_agendar=compute_dias_para_agendar(agendo_at or now, agendo_at or now),
     )
+    apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
     return "created"
 
 @router.post("/sync")
@@ -328,6 +382,7 @@ def _run_ghl_sync(uid: int, token: str, location_id: str, calendar_id: str, sync
                         call_at=call_at,
                         agendo_at=agendo_at,
                         ghl_contact_id=ghl_contact_id,
+                        closer_name=_ghl_person_name(appointment, contact),
                     )
                     print(f"[ghl] lead {result}: {name}", flush=True)
                     if result == "created":
@@ -463,20 +518,21 @@ async def ghl_webhook(request: Request):
             call_at=call_at,
             agendo_at=agendo_at,
             ghl_contact_id=contact_id,
+            closer_name=_ghl_person_name(body, trigger_data, calendar_data),
         )
         # Actualizar IG si vino en el payload
         if ig and result in ("created", "updated"):
             with db_session:
                 for r in rows_for_user(Lead, uid):
                     if f"GHL contact_id: {contact_id}" in str(r.notas or ""):
-                        r.ig = ig
+                        r.ig = fill_str_if_empty(r.ig, ig)
                         break
         # Ingresos GHL (texto ej. "5.000-10.000€") → columna dedicada, no notas
         if ingresos_raw:
             with db_session:
                 for r in rows_for_user(Lead, uid):
                     if f"GHL contact_id: {contact_id}" in str(r.notas or ""):
-                        r.ingresos_rango = ingresos_raw
+                        r.ingresos_rango = fill_str_if_empty(r.ingresos_rango, ingresos_raw)
                         break
         # Actualizar campos del formulario GHL
         if any([objetivo_raw, razon_compra_raw]):
@@ -484,9 +540,9 @@ async def ghl_webhook(request: Request):
                 for r in rows_for_user(Lead, uid):
                     if f"GHL contact_id: {contact_id}" in str(r.notas or ""):
                         if objetivo_raw:
-                            r.objetivo = objetivo_raw
+                            r.objetivo = fill_str_if_empty(r.objetivo, objetivo_raw)
                         if razon_compra_raw:
-                            r.razon_compra = razon_compra_raw
+                            r.razon_compra = fill_str_if_empty(r.razon_compra, razon_compra_raw)
                         break
         print(f"[ghl webhook] lead {result}: {name} ig={ig}", flush=True)
         return {"status": "ok", "action": result}

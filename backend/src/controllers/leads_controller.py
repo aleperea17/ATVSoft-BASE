@@ -1,7 +1,6 @@
 import re
 from datetime import date, datetime, timezone
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from pony.orm import ObjectNotFound, db_session
@@ -23,14 +22,19 @@ from src.services.call_report_service import (
     is_fathom_link,
     normalize_fathom_url,
 )
+from src.services.company_config_service import get_tenant_tz
 from src.services.programs_services import (
     build_program_norm_price_map,
     program_price_usd_for_prog_raw,
 )
+from src.team_member_match import (
+    assign_lead_person,
+    display_role_name,
+    member_nombre_map,
+    members_for_user,
+)
 
 router = APIRouter(prefix="/api/leads", tags=["leads"], redirect_slashes=False)
-
-_AR = ZoneInfo("America/Argentina/Buenos_Aires")
 
 _STORY_AGENDA_PREFIX = "story:"
 _YOUTUBE_AGENDA_PREFIX = "youtube:"
@@ -130,7 +134,7 @@ def _lead_month_ar(row: LeadEntity) -> tuple[int, int] | None:
     if dt.tzinfo is not None:
         dt = dt.replace(tzinfo=None)
     d_utc = dt.replace(tzinfo=timezone.utc)
-    d_ar = d_utc.astimezone(_AR)
+    d_ar = d_utc.astimezone(get_tenant_tz())
     return (d_ar.year, d_ar.month)
 
 
@@ -217,7 +221,11 @@ def _parse_dt_in(val: str | None) -> datetime | None:
         return None
 
 
-def _to_lead_out(row: LeadEntity, norm_prices: dict[str, float] | None = None) -> LeadOut:
+def _to_lead_out(
+    row: LeadEntity,
+    norm_prices: dict[str, float] | None = None,
+    member_names: dict[int, str] | None = None,
+) -> LeadOut:
     st = (row.status or row.estado or "").strip() or "Pendiente"
     created = row.created_at
     if created is not None and created.tzinfo is not None:
@@ -229,6 +237,11 @@ def _to_lead_out(row: LeadEntity, norm_prices: dict[str, float] | None = None) -
     ing = float(row.ingresos_lead or 0)
     kw = row.keyword
     price_catalog = program_price_usd_for_prog_raw(norm_prices or {}, row.programa_ofrecido)
+    names = member_names or {}
+    setter_id = getattr(row, "setter_member_id", None)
+    closer_id = getattr(row, "closer_member_id", None)
+    setter_id_int = int(setter_id) if setter_id else None
+    closer_id_int = int(closer_id) if closer_id else None
     return LeadOut(
         id=str(row.id),
         lead_user_id=str(row.user_id),
@@ -260,8 +273,10 @@ def _to_lead_out(row: LeadEntity, norm_prices: dict[str, float] | None = None) -
         owed=None if row.debe is None else float(row.debe),
         precio_contrato=float(row.precio_contrato) if getattr(row, "precio_contrato", None) is not None else None,
         contrato_pendiente=bool(getattr(row, "contrato_pendiente", False)),
-        closer=(row.closer or "").strip() or None,
-        setter=(row.setter or "").strip() or None,
+        closer=display_role_name(row.closer, closer_id_int, names),
+        setter=display_role_name(row.setter, setter_id_int, names),
+        setter_member_id=setter_id_int,
+        closer_member_id=closer_id_int,
         notes=row.notas,
         date=date_s,
         month=month_s,
@@ -332,7 +347,8 @@ def list_leads(
             ]
 
         rows.sort(key=_lead_sort_ts, reverse=False)
-        out = [_to_lead_out(r, norm_prices) for r in rows]
+        names = member_nombre_map(uid)
+        out = [_to_lead_out(r, norm_prices, names) for r in rows]
 
     return LeadsListResponse(leads=out)
 
@@ -344,7 +360,7 @@ def _operative_month_for_create(month_param: str | None) -> tuple[int, int]:
         if mk is None:
             raise HTTPException(status_code=400, detail="month inválido (usar YYYY-MM).")
         return mk
-    now_ar = datetime.now(timezone.utc).astimezone(_AR)
+    now_ar = datetime.now(timezone.utc).astimezone(get_tenant_tz())
     return (now_ar.year, now_ar.month)
 
 
@@ -390,7 +406,7 @@ def create_lead(
 
         norm_prices = build_program_norm_price_map(uid)
         recalc_lead_money(row, norm_prices)
-        return _to_lead_out(row, norm_prices)
+        return _to_lead_out(row, norm_prices, member_nombre_map(uid))
 
 
 def _parse_month_query(month: str | None) -> tuple[int, int] | None:
@@ -446,6 +462,22 @@ def leads_metrics(
         cash_total=cash_total,
         cash_por_chat=cash_por_chat,
     )
+
+
+def _assign_role_from_patch(row: LeadEntity, data: dict, role: str, members: list) -> None:
+    name_key = role
+    id_key = f"{role}_member_id"
+    if name_key not in data and id_key not in data:
+        return
+    kwargs: dict = {}
+    if name_key in data:
+        kwargs["name"] = data[name_key]
+    if id_key in data:
+        kwargs["member_id"] = data[id_key]
+    try:
+        assign_lead_person(row, members, role=role, **kwargs)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.patch("/{lead_id}", response_model=LeadOut)
@@ -561,10 +593,9 @@ def patch_lead(
             row.reto_actual = data["reto_actual"] or ""
         if "ingresos_rango" in data:
             row.ingresos_rango = data["ingresos_rango"] or ""
-        if "setter" in data:
-            row.setter = (str(data["setter"]).strip() if data["setter"] is not None else "") or ""
-        if "closer" in data:
-            row.closer = (str(data["closer"]).strip() if data["closer"] is not None else "") or ""
+        team = members_for_user(uid)
+        _assign_role_from_patch(row, data, "setter", team)
+        _assign_role_from_patch(row, data, "closer", team)
 
         _sync_dias_para_agendar(row)
         norm_prices = build_program_norm_price_map(uid)
@@ -572,7 +603,7 @@ def patch_lead(
             from src.services.payment_service import recalc_lead_money
 
             recalc_lead_money(row, norm_prices)
-        result = _to_lead_out(row, norm_prices)
+        result = _to_lead_out(row, norm_prices, member_nombre_map(members=team))
 
     if fathom_to_analyze:
         report_id, created = get_or_create_report(lid, fathom_to_analyze, uid)

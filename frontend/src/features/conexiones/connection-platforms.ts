@@ -43,8 +43,8 @@ const PLATFORMS: ConnectionPlatform[] = [
     subtitle: 'Sincronizá appointments del calendario como leads',
     fields: [
       { key: 'access_token', label: 'Private Integration Token', placeholder: 'pit-...', type: 'password' },
-      { key: 'location_id', label: 'Location ID', placeholder: 'tt2MHSab9ZgEYLPCBKE6' },
-      { key: 'calendar_id', label: 'Calendar ID', placeholder: '343pcyvrOZuhFN2H8CKY' },
+      { key: 'location_id', label: 'Location ID', placeholder: '' },
+      { key: 'calendar_id', label: 'Calendar ID', placeholder: '' },
     ],
     guide: {
       title: 'Cómo configurar Go High Level',

@@ -5,6 +5,8 @@ import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { useToast } from '@/shared/components/toast'
 import { apiFetch } from '@/lib/api'
 import type { LeadOption } from '@/features/cobranzas/types'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 type Miembro = { id: number; nombre: string; rol: string }
 
@@ -29,12 +31,13 @@ function rolLabel(rol: string): string {
 
 export function SeguimientoReportSection() {
   const { ready, userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const { toast } = useToast()
   const [members, setMembers] = useState<Miembro[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [showForm, setShowForm] = useState(false)
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayIsoInTimeZone(timezone)
   const [form, setForm] = useState({
     date: today,
     memberId: '' as number | '',
@@ -98,8 +101,8 @@ export function SeguimientoReportSection() {
     const onChange = () => {
       void fetchMembers()
     }
-    window.addEventListener('atvmkt-team-reports-changed', onChange)
-    return () => window.removeEventListener('atvmkt-team-reports-changed', onChange)
+    window.addEventListener('atv-team-reports-changed', onChange)
+    return () => window.removeEventListener('atv-team-reports-changed', onChange)
   }, [fetchMembers])
 
   useEffect(() => {
@@ -149,7 +152,7 @@ export function SeguimientoReportSection() {
       setShowForm(false)
       setForm((f) => ({ ...f, nombreLead: '', monto: '', leadId: '' }))
       setLeadQuery('')
-      window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+      window.dispatchEvent(new Event('atv-team-reports-changed'))
     } catch {
       toast('No se pudo guardar.')
     } finally {
@@ -270,7 +273,7 @@ export function SeguimientoReportSection() {
               </select>
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-medium leading-snug text-[var(--text2)]">Monto (€)</label>
+              <label className="mb-1.5 block text-[11px] font-medium leading-snug text-[var(--text2)]">Monto ($)</label>
               <input
                 type="text"
                 inputMode="decimal"

@@ -1,16 +1,15 @@
 from datetime import datetime
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 import traceback
 
 from src.schemas import StoriesMetricsOut, StorySequenceIn, StorySequenceOut, StorySequencePatchRequest
 from src.services.stories_service import StoriesService
+from src.services.company_config_service import get_tenant_tz
 
 router = APIRouter(prefix="/api/stories", tags=["stories"], redirect_slashes=False)
 service = StoriesService()
-AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 
 def get_current_user(
@@ -36,7 +35,7 @@ def get_sequences(
     try:
         if all_months:
             return service.get_all_sequences(user_id)
-        effective_month = month or datetime.now(AR_TZ).strftime("%Y-%m")
+        effective_month = month or datetime.now(get_tenant_tz()).strftime("%Y-%m")
         return service.get_sequences(user_id, effective_month)
     except HTTPException as e:
         raise e
@@ -133,7 +132,7 @@ def get_metrics(
     month: str | None = Query(default=None, description="Formato YYYY-MM"),
 ) -> StoriesMetricsOut:
     try:
-        effective_month = month or datetime.now(AR_TZ).strftime("%Y-%m")
+        effective_month = month or datetime.now(get_tenant_tz()).strftime("%Y-%m")
         return service.get_metrics(user_id, effective_month)
     except HTTPException as e:
         raise e

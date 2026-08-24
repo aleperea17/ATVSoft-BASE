@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, Fragment } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { formatCash, formatCashAxisShort, formatIsoDateDdMmYyyy } from '@/shared/lib/format-utils'
@@ -10,8 +10,9 @@ import { Bar, Line } from '@/shared/components/charts-lazy'
 import {
   getLeadsAnalytics,
   monthRangeIso,
-  RESERVA_CASH_EUR,
+  filterLeadsForFunnelStep,
   type FunnelLeadStep,
+  type LeadRow,
 } from '@/features/leads/services/leads-analytics'
 import type { VDData } from '@/features/sales-dashboard/sales-dashboard-vd'
 import { Modal } from '@/shared/components/modal'
@@ -27,6 +28,7 @@ function pct(o: number, n: number) { if (o === 0) return n > 0 ? 100 : 0; return
 
 export function SalesDashboardPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { reservaCashUsd, modules } = useCompanyConfig()
   const { ready, userId } = useAuthUser()
   const [tab, setTab] = useState<'mensual' | 'semanal' | 'diario'>('mensual')
   const [semana, setSemana] = useState(0)
@@ -35,7 +37,11 @@ export function SalesDashboardPage() {
   const [loading, setLoading] = useState(true)
 
   const buildVD = useCallback(async (m: string): Promise<VDData> => {
-    const { analytics } = await getLeadsAnalytics(m)
+    const { analytics } = await getLeadsAnalytics(m, {
+      reservaCashUsd,
+      includeReels: modules.moduleReels,
+      includeStories: modules.moduleHistorias,
+    })
     return {
       ...analytics,
       chats: analytics.chats,
@@ -48,7 +54,7 @@ export function SalesDashboardPage() {
       ingresosByWeek: analytics.byWeek.ingresos,
       noShowsByWeek: analytics.byWeek.noShows,
     }
-  }, [])
+  }, [reservaCashUsd, modules.moduleReels, modules.moduleHistorias])
 
   const fetchData = useCallback(async () => {
     if (!ready) return
@@ -78,10 +84,10 @@ export function SalesDashboardPage() {
     const refresh = () => {
       void fetchData()
     }
-    window.addEventListener('atvmkt-team-reports-changed', refresh)
+    window.addEventListener('atv-team-reports-changed', refresh)
     window.addEventListener('offered-programs-updated', refresh)
     return () => {
-      window.removeEventListener('atvmkt-team-reports-changed', refresh)
+      window.removeEventListener('atv-team-reports-changed', refresh)
       window.removeEventListener('offered-programs-updated', refresh)
     }
   }, [fetchData])
@@ -143,13 +149,13 @@ type MetricExplanation = {
   source: string
 }
 
-function getMetricExplanation(id: MonthlyMetricId, d: VDData): MetricExplanation {
+function getMetricExplanation(id: MonthlyMetricId, d: VDData, reservaCashUsd: number): MetricExplanation {
   switch (id) {
     case 'cash':
       return {
         title: 'Cash del mes',
         result: formatCash(d.ingresos),
-        formula: 'Cash collected = suma de cobros registrados (columna Pagó).',
+        formula: 'Suma de cobros (lead_payment) con fecha en el mes.',
         data: [
           { label: 'Cobros registrados', value: formatCash(d.cashCollectedComposition.pago) },
           { label: 'Total cash del mes', value: formatCash(d.ingresos) },
@@ -172,62 +178,65 @@ function getMetricExplanation(id: MonthlyMetricId, d: VDData): MetricExplanation
       return {
         title: 'Agendas',
         result: fN(d.agendas),
-        formula: 'Suma de agendas en reportes diarios del setter del mes.',
+        formula: 'Leads con fecha de agenda en el mes.',
         data: [
           { label: 'Historias', value: fN(d.agendasStories) },
           { label: 'Reels', value: fN(d.agendasReels) },
           { label: 'Ads', value: fN(d.agendasAds) },
           { label: 'Total agendas', value: fN(d.agendas) },
         ],
-        source: 'Fuente: reportes setter (/team/reports) — llamadas agendadas por canal.',
+        source: 'Fuente: leads (columna agendo / call).',
       }
     case 'noShows':
       return {
         title: 'No Shows',
         result: fN(d.noShows),
-        formula: 'max(0, Agendas − Shows). Agendas del setter menos shows del closer.',
+        formula: 'Leads con estado No show y llamada o agenda en el mes.',
         data: [
-          { label: 'Agendas (setter)', value: fN(d.agendas) },
-          { label: 'Shows (closer ventas)', value: fN(d.shows) },
+          { label: 'Shows', value: fN(d.shows) },
           { label: 'No shows', value: fN(d.noShows) },
+          { label: 'Resueltas', value: fN(d.resueltas) },
         ],
-        source: 'Fuente: agendas en reportes setter y shows en reportes closer ventas del mes.',
+        source: 'Fuente: leads con estado No show.',
       }
     case 'showUpRate':
       return {
         title: 'Show Up Rate',
-        result: fP(d.showUpRate),
-        formula: '(Shows ÷ Agendas) × 100',
+        result: d.insufficientData ? 'Sin datos suficientes' : fP(d.showUpRate),
+        formula: '(Shows ÷ Resueltas) × 100. Resueltas = shows + no shows.',
         data: [
           { label: 'Shows', value: fN(d.shows) },
-          { label: 'Agendas', value: fN(d.agendas) },
-          { label: 'Show up rate', value: fP(d.showUpRate) },
+          { label: 'No shows', value: fN(d.noShows) },
+          { label: 'Resueltas', value: fN(d.resueltas) },
+          { label: 'Sin desenlace', value: fN(d.sinDesenlace) },
+          { label: 'Cobertura', value: `${fN(d.coverageResueltas)} de ${fN(d.coverageTotal)} (${d.coveragePct.toFixed(0)}%)` },
         ],
-        source: 'Fuente: shows (closer ventas) y agendas (setter) del mes.',
+        source: 'Fuente: leads. Agendado, Pendiente y Re-agenda no entran: la llamada no tiene desenlace.',
       }
     case 'closeRate':
       return {
         title: 'Close Rate',
-        result: fP(d.closeRate),
+        result: d.insufficientData ? 'Sin datos suficientes' : fP(d.closeRate),
         formula: '(Cierres ÷ Shows) × 100',
         data: [
           { label: 'Cierres', value: fN(d.cierres) },
           { label: 'Shows', value: fN(d.shows) },
           { label: 'Close rate', value: fP(d.closeRate) },
+          { label: 'Cobertura', value: `${fN(d.coverageResueltas)} de ${fN(d.coverageTotal)} (${d.coveragePct.toFixed(0)}%)` },
         ],
-        source: 'Fuente: cierres y shows en reportes closer ventas del mes.',
+        source: 'Fuente: leads. Shows = Cerrado, Seguimiento o Descalificado con llamada en el mes.',
       }
     case 'tasaAgendamiento':
       return {
         title: 'T. Agendamiento',
         result: fP(d.tasaAgendamiento),
-        formula: '(Agendas ÷ Conversaciones) × 100',
+        formula: '(Agendas declaradas ÷ Conversaciones) × 100',
         data: [
-          { label: 'Agendas', value: fN(d.agendas) },
+          { label: 'Agendas (reportes setter)', value: fN(d.reportAgendas) },
           { label: 'Conversaciones', value: fN(d.conversaciones) },
           { label: 'Tasa de agendamiento', value: fP(d.tasaAgendamiento) },
         ],
-        source: 'Fuente: reportes setter del mes (agendas y conversaciones).',
+        source: 'Fuente: reportes diarios del setter. No se cruza con agendas reales de leads.',
       }
     case 'aov':
       return {
@@ -252,7 +261,9 @@ function getMetricExplanation(id: MonthlyMetricId, d: VDData): MetricExplanation
         formula: 'Suma de reservas declaradas en reportes diarios closer (ventas) del mes.',
         data: [
           { label: 'Reservas del mes', value: fN(d.reservas) },
-          { label: 'Valor unitario', value: formatCash(RESERVA_CASH_EUR) },
+          ...(reservaCashUsd > 0
+            ? [{ label: 'Valor unitario', value: formatCash(reservaCashUsd) }]
+            : []),
         ],
         source: 'Fuente: campo reservas en reportes closer ventas (/team/reports).',
       }
@@ -260,10 +271,13 @@ function getMetricExplanation(id: MonthlyMetricId, d: VDData): MetricExplanation
       return {
         title: 'Cash collected reservas',
         result: formatCash(d.cashReservas),
-        formula: `Reservas × ${formatCash(RESERVA_CASH_EUR)} (cada reserva = ${formatCash(RESERVA_CASH_EUR)}).`,
+        formula:
+          reservaCashUsd > 0
+            ? `Reservas × ${formatCash(reservaCashUsd)} (cada reserva = ${formatCash(reservaCashUsd)}).`
+            : 'Sin valor de reserva configurado: el cash de reservas queda en $0.',
         data: [
           { label: 'Reservas', value: fN(d.reservas) },
-          { label: 'Cash por reserva', value: formatCash(RESERVA_CASH_EUR) },
+          { label: 'Cash por reserva', value: formatCash(reservaCashUsd) },
           { label: 'Cash collected reservas', value: formatCash(d.cashReservas) },
         ],
         source: 'Fuente: calculado automáticamente desde reservas en reportes closer ventas.',
@@ -278,7 +292,7 @@ function getMetricExplanation(id: MonthlyMetricId, d: VDData): MetricExplanation
           { label: 'Agendas', value: fN(d.agendas) },
           { label: 'Cash / agenda', value: formatCash(d.cashPorAgenda) },
         ],
-        source: 'Fuente: cash (cobros registrados) y agendas (reportes setter).',
+        source: 'Fuente: cash (cobros registrados en el mes) y agendas de leads.',
       }
     case 'cashPorShow':
       return {
@@ -314,8 +328,9 @@ function MetricExplainModal({
   open: boolean
   onClose: () => void
 }) {
+  const { reservaCashUsd } = useCompanyConfig()
   if (!metric) return null
-  const info = getMetricExplanation(metric, d)
+  const info = getMetricExplanation(metric, d, reservaCashUsd)
   return (
     <Modal open={open} onClose={onClose} title={info.title} maxWidth="520px" compact>
       <div className="space-y-4 text-[13px] text-[var(--text)]">
@@ -390,7 +405,7 @@ const FUNNEL_LAYER_BG = [
   'var(--funnel-layer-4)',
 ] as const
 
-/** Capas del embudo — tokens ATVMkt (--funnel-layer-* en globals.css). */
+/** Capas del embudo — tokens ATV (--funnel-layer-* en globals.css). */
 function funnelSegmentStyle(index: number): {
   background: string
   labelColor: string
@@ -619,6 +634,9 @@ function FunnelChatsBreakdown({
   chatsStories: number
   chatsReels: number
 }) {
+  const { modules, loaded } = useCompanyConfig()
+  const showReels = !loaded || modules.moduleReels
+  const showStories = !loaded || modules.moduleHistorias
   const [reels, setReels] = useState<FunnelReelItem[]>([])
   const [stories, setStories] = useState<FunnelStoryItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -628,10 +646,13 @@ function FunnelChatsBreakdown({
     setLoading(true)
     void (async () => {
       try {
-        const [reelsRes, storiesRes] = await Promise.all([
-          apiFetch(`/reels?page=1&page_size=50&month=${encodeURIComponent(month)}&skip_agg=1`),
-          apiFetch(`/stories/sequences?month=${encodeURIComponent(month)}`),
-        ])
+        const reelsReq = showReels
+          ? apiFetch(`/reels?page=1&page_size=50&month=${encodeURIComponent(month)}&skip_agg=1`)
+          : Promise.resolve(new Response('{}', { status: 204 }))
+        const storiesReq = showStories
+          ? apiFetch(`/stories/sequences?month=${encodeURIComponent(month)}`)
+          : Promise.resolve(new Response('[]', { status: 204 }))
+        const [reelsRes, storiesRes] = await Promise.all([reelsReq, storiesReq])
         const reelsBody = reelsRes.ok
           ? ((await reelsRes.json().catch(() => ({}))) as { reels?: Record<string, unknown>[] })
           : { reels: [] }
@@ -681,14 +702,23 @@ function FunnelChatsBreakdown({
       }
     })()
     return () => { cancelled = true }
-  }, [month])
+  }, [month, showReels, showStories])
+
+  if (!showReels && !showStories) {
+    return (
+      <p className="py-8 text-center text-[13px] text-[var(--text3)]">
+        Reels e Historias están apagados. Los chats de contenido no se muestran.
+      </p>
+    )
+  }
 
   if (loading) {
     return <p className="py-8 text-center text-[13px] text-[var(--text3)]">Cargando historias y reels...</p>
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+    <div className={`grid grid-cols-1 gap-6 ${showReels && showStories ? 'md:grid-cols-2' : ''}`}>
+      {showStories ? (
       <div>
         <div className="mb-3 flex items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2">
           <h4 className="text-[11px] font-semibold uppercase tracking-widest text-[var(--text2)]">Historias</h4>
@@ -712,6 +742,8 @@ function FunnelChatsBreakdown({
           </div>
         )}
       </div>
+      ) : null}
+      {showReels ? (
       <div>
         <div className="mb-3 flex items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2">
           <h4 className="text-[11px] font-semibold uppercase tracking-widest text-[var(--text2)]">Reels</h4>
@@ -735,6 +767,7 @@ function FunnelChatsBreakdown({
           </div>
         )}
       </div>
+      ) : null}
     </div>
   )
 }
@@ -1035,6 +1068,65 @@ function FunnelCloserVentasBreakdown({
   )
 }
 
+function FunnelLeadsBreakdown({ month, step }: { month: string; step: FunnelLeadStep }) {
+  const [rows, setRows] = useState<LeadRow[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    void (async () => {
+      try {
+        const res = await apiFetch('/leads?include_all=true')
+        if (!res.ok) {
+          if (!cancelled) setRows([])
+          return
+        }
+        const body = (await res.json().catch(() => ({}))) as { leads?: LeadRow[] }
+        const all = Array.isArray(body.leads) ? body.leads : []
+        if (!cancelled) setRows(filterLeadsForFunnelStep(all, step, month))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [month, step])
+
+  if (loading) {
+    return <p className="py-8 text-center text-[13px] text-[var(--text3)]">Cargando leads...</p>
+  }
+  if (rows.length === 0) {
+    return <p className="py-8 text-center text-[13px] text-[var(--text3)]">Sin leads en este paso.</p>
+  }
+  return (
+    <div className="max-h-[min(62vh,520px)] overflow-y-auto">
+      <table className="w-full text-left text-[13px]">
+        <thead>
+          <tr className="border-b border-[var(--border)] text-[10px] uppercase tracking-wider text-[var(--text3)]">
+            <th className="py-2 pr-3">Lead</th>
+            <th className="py-2 pr-3">Estado</th>
+            <th className="py-2 pr-3">Setter</th>
+            <th className="py-2">Closer</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((l) => (
+            <tr key={String(l.id)} className="border-b border-[var(--border2)] last:border-0">
+              <td className="py-2 pr-3">{String(l.client_name || l.ig_handle || '—')}</td>
+              <td className="py-2 pr-3">{String(l.status || '—')}</td>
+              <td className="py-2 pr-3">{String(l.setter || '—')}</td>
+              <td className="py-2">{String(l.closer || '—')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-3 text-[11px] text-[var(--text3)]">{rows.length} leads</p>
+    </div>
+  )
+}
+
 function FunnelBreakdownModal({
   step,
   open,
@@ -1067,28 +1159,28 @@ function FunnelBreakdownModal({
         <>
           <FunnelSetterReportsBreakdown month={month} metric="conversaciones" />
           <p className="mt-4 text-[11px] text-[var(--text3)]">
-            Conversaciones del mes = suma de reportes diarios del setter (misma fuente que el embudo).
+            Conversaciones: dato declarado en reportes diarios del setter. No se deriva de los leads.
           </p>
         </>
       ) : step === 'AGENDAS' ? (
         <>
-          <FunnelSetterReportsBreakdown month={month} metric="agendas" />
+          <FunnelLeadsBreakdown month={month} step="AGENDAS" />
           <p className="mt-4 text-[11px] text-[var(--text3)]">
-            Agendas del mes = suma de reportes diarios del setter (misma fuente que el embudo).
+            Agendas = leads con fecha de agenda en el mes.
           </p>
         </>
       ) : step === 'SHOWS' ? (
         <>
-          <FunnelCloserVentasBreakdown month={month} metric="shows" />
+          <FunnelLeadsBreakdown month={month} step="SHOWS" />
           <p className="mt-4 text-[11px] text-[var(--text3)]">
-            Shows del mes = suma de reportes diarios del closer (ventas), misma fuente que el embudo.
+            Shows = llamada en el mes y estado Cerrado, Seguimiento o Descalificado.
           </p>
         </>
       ) : step === 'CIERRES' ? (
         <>
-          <FunnelCloserVentasBreakdown month={month} metric="cierres" />
+          <FunnelLeadsBreakdown month={month} step="CIERRES" />
           <p className="mt-4 text-[11px] text-[var(--text3)]">
-            Cierres del mes = suma de reportes diarios del closer (ventas), misma fuente que el embudo.
+            Cierres = estado Cerrado con llamada o agenda en el mes.
           </p>
         </>
       ) : null}
@@ -1162,6 +1254,18 @@ function VDFunnel({ d, month }: { d: VDData; month: string }) {
         {/* Rates */}
         <div className="flex flex-col justify-center gap-6 w-48">
           {rates.map(r => {
+            const isShowOrClose = r.label === 'Tasa de show' || r.label === 'Tasa de cierre'
+            if (isShowOrClose && d.insufficientData) {
+              return (
+                <div key={r.label}>
+                  <div className="text-[11px] text-[var(--text3)] mb-1">{r.label}</div>
+                  <div className="text-[13px] font-semibold text-[var(--text3)]">Sin datos suficientes</div>
+                  <div className="text-[10px] text-[var(--text3)] mt-0.5">
+                    sobre {fN(d.coverageResueltas)} de {fN(d.coverageTotal)} llamadas ({d.coveragePct.toFixed(0)}%)
+                  </div>
+                </div>
+              )
+            }
             const clr = r.rate >= 50 ? 'var(--green)' : r.rate >= 20 ? 'var(--amber)' : 'var(--text3)'
             const drop = 100 - r.rate
             return (
@@ -1171,7 +1275,13 @@ function VDFunnel({ d, month }: { d: VDData; month: string }) {
                   <div className="h-2 w-2 rounded-full" style={{ backgroundColor: clr }} />
                   <span className="font-mono-num text-xl font-bold" style={{ color: clr }}>{fP(r.rate)}</span>
                 </div>
-                <div className="text-[10px] text-[var(--text3)] mt-0.5">-{drop.toFixed(0)}% drop</div>
+                {isShowOrClose ? (
+                  <div className="text-[10px] text-[var(--text3)] mt-0.5">
+                    sobre {fN(d.coverageResueltas)} de {fN(d.coverageTotal)} ({d.coveragePct.toFixed(0)}%)
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-[var(--text3)] mt-0.5">-{drop.toFixed(0)}% drop</div>
+                )}
               </div>
             )
           })}
@@ -1240,8 +1350,8 @@ function MensualView({ curr, prev, delta, month }: { curr: VDData; prev: VDData;
         <VDKpi label="Conversaciones" value={fN(curr.conversaciones)} change={delta('conversaciones')} onClick={() => setOpenMetric('conversaciones')} />
         <VDKpi label="Agendas" value={fN(curr.agendas)} change={delta('agendas')} onClick={() => setOpenMetric('agendas')} />
         <VDKpi label="No Shows" value={fN(curr.noShows)} change={delta('noShows')} hib={false} onClick={() => setOpenMetric('noShows')} />
-        <VDKpi label="Show Up Rate" value={fP(curr.showUpRate)} change={delta('showUpRate')} onClick={() => setOpenMetric('showUpRate')} />
-        <VDKpi label="Close Rate" value={fP(curr.closeRate)} change={delta('closeRate')} onClick={() => setOpenMetric('closeRate')} />
+        <VDKpi label="Show Up Rate" value={curr.insufficientData ? 'Sin datos' : fP(curr.showUpRate)} change={delta('showUpRate')} onClick={() => setOpenMetric('showUpRate')} />
+        <VDKpi label="Close Rate" value={curr.insufficientData ? 'Sin datos' : fP(curr.closeRate)} change={delta('closeRate')} onClick={() => setOpenMetric('closeRate')} />
         <VDKpi label="T. Agendamiento" value={fP(curr.tasaAgendamiento)} change={delta('tasaAgendamiento')} onClick={() => setOpenMetric('tasaAgendamiento')} />
         <VDKpi label="AOV" value={formatCash(curr.aov)} change={delta('aov')} onClick={() => setOpenMetric('aov')} />
         <VDKpi label="Reservas" value={fN(curr.reservas)} change={delta('reservas')} onClick={() => setOpenMetric('reservas')} />
@@ -1252,6 +1362,10 @@ function MensualView({ curr, prev, delta, month }: { curr: VDData; prev: VDData;
           onClick={() => setOpenMetric('cashReservas')}
         />
       </div>
+      <p className="text-[11px] text-[var(--text3)]">
+        Show up y close rate: sobre {fN(curr.coverageResueltas)} de {fN(curr.coverageTotal)} llamadas
+        ({curr.coveragePct.toFixed(0)}% con desenlace). Tasa de agendamiento: reportes setter.
+      </p>
       <MetricExplainModal
         metric={openMetric}
         d={curr}
@@ -1351,17 +1465,20 @@ function MensualView({ curr, prev, delta, month }: { curr: VDData; prev: VDData;
 // ── SEMANAL ──
 function SemanalView({ curr }: { curr: VDData }) {
   const weeks = ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4']
-  const showUpRates = curr.agendasByWeek.map((a, i) => {
-    const sh = curr.showsByWeek[i] ?? 0
-    if (a > 0) return (sh / a) * 100
-    return sh > 0 ? Number.NaN : 0
+  const showUpRates = curr.showsByWeek.map((sh, i) => {
+    const ns = curr.noShowsByWeek[i] ?? 0
+    const res = sh + ns
+    return res > 0 ? (sh / res) * 100 : 0
   })
   const closeRates = curr.showsByWeek.map((s, i) => {
     const ci = curr.cierresByWeek[i] ?? 0
     if (s > 0) return (ci / s) * 100
     return ci > 0 ? Number.NaN : 0
   })
-  const tasaAgend = curr.conversacionesByWeek.map((c, i) => c > 0 ? (curr.agendasByWeek[i] / c) * 100 : 0)
+  const tasaAgend = curr.conversacionesByWeek.map((c, i) => {
+    const ag = curr.reportAgendasByWeek?.[i] ?? 0
+    return c > 0 ? (ag / c) * 100 : 0
+  })
   const aovW = curr.cierresByWeek.map((c, i) =>
     c > 0 ? (curr.byWeek.facturacion[i] ?? 0) / c : 0,
   )
@@ -1437,17 +1554,16 @@ function DiarioView({ curr, semana, setSemana }: { curr: VDData; semana: number;
   const cierres = wd.cierres[w]
   const ingresos = wd.ingresos[w]
   const facturacionD = wd.facturacion[w]
-  const showUpD = agendas.map((a, i) => {
-    const s = shows[i] ?? 0
-    if (a > 0) return (s / a) * 100
-    return s > 0 ? Number.NaN : 0
+  const showUpD = shows.map((s, i) => {
+    const ns = noShowsD[i] ?? 0
+    const res = s + ns
+    return res > 0 ? (s / res) * 100 : 0
   })
   const closeD = shows.map((s, i) => {
     const c = cierres[i] ?? 0
     if (s > 0) return (c / s) * 100
     return c > 0 ? Number.NaN : 0
   })
-  const tasaAgD = conv.map((c, i) => c > 0 ? (agendas[i] / c) * 100 : 0)
   const aovD = cierres.map((c, i) => (c > 0 ? facturacionD[i] / c : 0))
 
   const sum = (arr: number[]) => arr.reduce((s, v) => s + v, 0)
@@ -1464,12 +1580,14 @@ function DiarioView({ curr, semana, setSemana }: { curr: VDData; semana: number;
     { label: 'Shows', data: shows, total: sumSh },
     { label: 'No Shows', data: noShowsD, total: sum(noShowsD) },
     { label: 'Cierres', data: cierres, total: sumCi },
-    { label: 'Ingresos (reportes)', data: ingresos, total: sumIng, fmt: formatCash },
-    { label: 'T. Agendamiento', data: tasaAgD, total: sumConv > 0 ? (sumAg / sumConv) * 100 : 0, fmt: fP },
+    { label: 'Ingresos (cobros)', data: ingresos, total: sumIng, fmt: formatCash },
     {
       label: 'Show Up Rate',
       data: showUpD,
-      total: sumAg > 0 ? (sumSh / sumAg) * 100 : sumSh > 0 ? Number.NaN : 0,
+      total: (() => {
+        const res = sumSh + sum(noShowsD)
+        return res > 0 ? (sumSh / res) * 100 : 0
+      })(),
       fmt: fPOrDash,
     },
     {

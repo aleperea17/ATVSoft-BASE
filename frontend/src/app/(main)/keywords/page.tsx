@@ -5,8 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiFetch } from '@/lib/api'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { formatDateInTimeZone } from '@/shared/lib/tenant-time'
 
-const AR_TZ = 'America/Argentina/Buenos_Aires'
 const PAGE_SIZE = 20
 
 type KeywordClientRow = {
@@ -37,7 +38,7 @@ type KeywordsResponse = {
 }
 
 /** `reel_published_at` viene como YYYY-MM-DD desde la API. */
-function formatReelLabel(isoDate: string | null): string {
+function formatReelLabel(isoDate: string | null, timeZone: string): string {
   if (!isoDate?.trim()) return 'REEL'
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim())
   if (m) {
@@ -46,12 +47,13 @@ function formatReelLabel(isoDate: string | null): string {
   }
   const t = Date.parse(isoDate)
   if (Number.isNaN(t)) return 'REEL'
-  return `REEL ${new Date(t).toLocaleDateString('es-AR', { timeZone: AR_TZ, day: '2-digit', month: '2-digit', year: 'numeric' })}`
+  return `REEL ${formatDateInTimeZone(t, timeZone)}`
 }
 
 export default function KeywordsPage() {
   const { toast } = useToast()
   const { ready } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const [loading, setLoading] = useState(true)
   const [rows, setRows] = useState<KeywordClientRow[]>([])
   const [total, setTotal] = useState(0)
@@ -173,7 +175,7 @@ export default function KeywordsPage() {
           </div>
           {visible.map((r) => {
             const hasReel = Boolean(r.reel_permalink || r.reel_published_at)
-            const label = formatReelLabel(r.reel_published_at)
+            const label = formatReelLabel(r.reel_published_at, timezone)
             return (
               <div key={`${r.lead_id}-${r.keyword}`} className="glass-card overflow-hidden">
                 <div className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,140px)_minmax(0,100px)] sm:items-center sm:gap-4">

@@ -1,6 +1,6 @@
--- Cobranzas v1 — esquema. Ejecutar en el VPS:
---   cd /opt/atv-lorena && docker compose exec -T postgres psql -U atv_lorena -d atv_lorena < backend/scripts/cobranzas_schema.sql
--- Idempotente. No borra datos.
+-- Cobranzas v1 — esquema. Idempotente. No borra datos.
+-- Ejemplo: psql "$DATABASE_URL" -f backend/scripts/cobranzas_schema.sql
+-- En un deploy con Docker: docker compose exec -T postgres psql -U USER -d DB < backend/scripts/cobranzas_schema.sql
 
 ALTER TABLE lead
   ADD COLUMN IF NOT EXISTS precio_contrato DOUBLE PRECISION;

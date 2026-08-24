@@ -43,6 +43,11 @@ export default function TeamEquipoEditPage() {
   const [addRole, setAddRole] = useState<'setter' | 'closer'>('setter')
   const [confirmDeleteMember, setConfirmDeleteMember] = useState<Member | null>(null)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
+  const [unmatched, setUnmatched] = useState<{ total: number; people: { nombre: string; rol: string; leads: number }[] }>({
+    total: 0,
+    people: [],
+  })
+  const [prefillName, setPrefillName] = useState('')
 
   const load = useCallback(async () => {
     if (!ready || !userId) {
@@ -66,9 +71,20 @@ export default function TeamEquipoEditPage() {
         d[m.id] = { nombre: m.nombre }
       }
       setDraft(d)
+      const uRes = await apiFetch('/team/unmatched-people')
+      if (uRes.ok) {
+        const uJson = (await uRes.json()) as {
+          total?: number
+          people?: { nombre: string; rol: string; leads: number }[]
+        }
+        setUnmatched({ total: uJson.total ?? 0, people: uJson.people ?? [] })
+      } else {
+        setUnmatched({ total: 0, people: [] })
+      }
     } catch {
       toast('No se pudo cargar el equipo.')
       setMembers([])
+      setUnmatched({ total: 0, people: [] })
     } finally {
       setLoading(false)
     }
@@ -91,8 +107,9 @@ export default function TeamEquipoEditPage() {
     }
     toast('Miembro agregado')
     setShowAdd(false)
+    setPrefillName('')
     void load()
-    window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+    window.dispatchEvent(new Event('atv-team-reports-changed'))
   }
 
   const saveOne = async (id: number) => {
@@ -115,7 +132,7 @@ export default function TeamEquipoEditPage() {
       }
       toast('Miembro actualizado')
       void load()
-      window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+      window.dispatchEvent(new Event('atv-team-reports-changed'))
     } catch {
       toast('No se pudo guardar.')
     } finally {
@@ -136,7 +153,7 @@ export default function TeamEquipoEditPage() {
       toast('Miembro eliminado')
       setConfirmDeleteMember(null)
       void load()
-      window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+      window.dispatchEvent(new Event('atv-team-reports-changed'))
     } catch {
       toast('No se pudo eliminar.')
     } finally {
@@ -180,6 +197,40 @@ export default function TeamEquipoEditPage() {
           </button>
         </div>
       </div>
+
+      {unmatched.total > 0 && (
+        <div className="rounded-xl border border-[var(--amber)]/40 bg-[rgba(245,158,11,0.08)] p-4">
+          <p className="text-[13px] font-semibold text-[var(--text)]">
+            {unmatched.total} {unmatched.total === 1 ? 'persona' : 'personas'} con actividad sin cargar en el equipo
+          </p>
+          <p className="mt-1 text-[12px] text-[var(--text3)]">
+            El nombre viene de GHL/Calendly. Dales de alta con el mismo nombre y se vinculan solos.
+          </p>
+          <ul className="mt-3 space-y-2">
+            {unmatched.people.map((p) => (
+              <li key={`${p.rol}-${p.nombre}`} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] text-[var(--text)]">
+                  {p.nombre}{' '}
+                  <span className="text-[11px] uppercase tracking-wider text-[var(--text3)]">
+                    ({p.rol === 'setter' ? 'setter' : 'closer'} · {p.leads} {p.leads === 1 ? 'lead' : 'leads'})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddRole(p.rol === 'closer' ? 'closer' : 'setter')
+                    setPrefillName(p.nombre)
+                    setShowAdd(true)
+                  }}
+                  className="rounded-lg border border-[var(--border2)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  Cargar
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {members.length === 0 ? (
         <p className="text-[13px] text-[var(--text3)]">
@@ -261,11 +312,24 @@ export default function TeamEquipoEditPage() {
         </div>
       )}
 
-      <Modal open={showAdd} onClose={() => setShowAdd(false)} title={`Agregar ${addRole === 'setter' ? 'Setter' : 'Closer'}`} maxWidth="400px">
+      <Modal
+        open={showAdd}
+        onClose={() => {
+          setShowAdd(false)
+          setPrefillName('')
+        }}
+        title={`Agregar ${addRole === 'setter' ? 'Setter' : 'Closer'}`}
+        maxWidth="400px"
+      >
         <AddMemberForm
+          key={`${addRole}-${prefillName}`}
           role={addRole === 'setter' ? 'Setter' : 'Closer'}
+          initialName={prefillName}
           onAdd={handleAdd}
-          onCancel={() => setShowAdd(false)}
+          onCancel={() => {
+            setShowAdd(false)
+            setPrefillName('')
+          }}
         />
       </Modal>
 

@@ -1,11 +1,10 @@
-"""YouTube: sync vía Data API v3 y listados por mes (mes calendario AR, como leads)."""
+"""YouTube: sync vía Data API v3 y listados por mes (mes calendario del tenant, como leads)."""
 
 from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -16,10 +15,9 @@ from src.schemas import YoutubeVideoPatchRequest
 from src.models import ApiConnection, Lead, YoutubeContent
 from src.db_query_utils import rows_for_user
 from src.services.lead_stats_utils import AgendaStats, agenda_stats_for, load_user_agenda_stats
+from src.services.company_config_service import get_tenant_tz, today_local
 
 router = APIRouter(prefix="/api/youtube", tags=["youtube"], redirect_slashes=False)
-
-_AR = ZoneInfo("America/Argentina/Buenos_Aires")
 _SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 _VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 _DURATION_RE = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
@@ -82,7 +80,7 @@ def _video_month_ar(published_at: datetime | None) -> tuple[int, int] | None:
     if dt.tzinfo is not None:
         dt = dt.replace(tzinfo=None)
     d_utc = dt.replace(tzinfo=timezone.utc)
-    d_ar = d_utc.astimezone(_AR)
+    d_ar = d_utc.astimezone(get_tenant_tz())
     return (d_ar.year, d_ar.month)
 
 
@@ -117,7 +115,7 @@ def _parse_months_csv(months_csv: str) -> set[tuple[int, int]]:
 def _append_perf(history: Any, views: int, likes: int, comments: int) -> list:
     if not isinstance(history, list):
         history = []
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = today_local().isoformat()
     snap = {"date": f"{today}T00:00:00", "views": views, "likes": likes, "comments": comments}
     out = [x for x in history if isinstance(x, dict) and not str(x.get("date", "")).startswith(today)]
     out.append(snap)

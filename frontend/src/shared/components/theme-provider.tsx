@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 
-export const THEME_STORAGE_KEY = 'atvmkt-theme'
+export const THEME_STORAGE_KEY = 'atv-theme'
+const LEGACY_THEME_STORAGE_KEY = 'atvmkt-theme'
 export type Theme = 'dark' | 'light'
 
 function applyDomTheme(theme: Theme) {
@@ -16,7 +17,8 @@ function applyDomTheme(theme: Theme) {
 function readStoredTheme(): Theme {
   if (typeof window === 'undefined') return 'dark'
   try {
-    return localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+    const stored = localStorage.getItem(THEME_STORAGE_KEY) ?? localStorage.getItem(LEGACY_THEME_STORAGE_KEY)
+    return stored === 'light' ? 'light' : 'dark'
   } catch {
     return 'dark'
   }

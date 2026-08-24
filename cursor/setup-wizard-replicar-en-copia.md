@@ -29,7 +29,7 @@ La copia del sistema main **no debe traer** configuración ni datos de la instan
 - **Base de datos:** usar un proyecto Postgres **nuevo** (ej. Neon vacío). No reutilizar la DB del sistema main: tablas, usuarios y `CompanyConfig` ya existirían y el onboarding fallaría o saltaría pasos.
 - **Logos subidos:** vaciar `backend/media/logo/` si la carpeta existe y tiene archivos de otra instancia.
 - **SQLite local (si aplica):** borrar `backend/*.sqlite` si el proyecto los usa en dev.
-- **Sesión en el navegador:** al probar, usar ventana privada o limpiar `localStorage` / `sessionStorage` (claves tipo `auth_user_id`, `user_id`, tema `atvmkt-theme`) para no arrastrar sesión del main.
+- **Sesión en el navegador:** al probar, usar ventana privada o limpiar `localStorage` / `sessionStorage` (claves tipo `auth_user_id`, `user_id`, tema `atv-theme`) para no arrastrar sesión del main.
 
 ### Crear `.env` mínimo solo cuando haga falta
 

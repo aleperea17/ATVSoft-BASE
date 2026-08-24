@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { getLeadsAnalytics, type LeadRow, type LeadsAnalytics } from '../services/leads-analytics'
 
 export function useLeadsAnalytics() {
   const { month } = useMonthContext()
+  const { reservaCashUsd, modules } = useCompanyConfig()
   const { ready, userId } = useAuthUser()
   const [loading, setLoading] = useState(true)
   const [leads, setLeads] = useState<LeadRow[]>([])
@@ -20,13 +21,21 @@ export function useLeadsAnalytics() {
     const [y, m] = month.split('-').map(Number)
     const prevMonth = `${new Date(y, m - 2, 1).getFullYear()}-${String(new Date(y, m - 2, 1).getMonth() + 1).padStart(2, '0')}`
 
-    const [curr, prev] = await Promise.all([getLeadsAnalytics(month), getLeadsAnalytics(prevMonth)])
+    const analyticsOpts = {
+      reservaCashUsd,
+      includeReels: modules.moduleReels,
+      includeStories: modules.moduleHistorias,
+    }
+    const [curr, prev] = await Promise.all([
+      getLeadsAnalytics(month, analyticsOpts),
+      getLeadsAnalytics(prevMonth, analyticsOpts),
+    ])
 
     setLeads(curr.leads)
     setAnalytics(curr.analytics)
     setPrevAnalytics(prev.analytics)
     setLoading(false)
-  }, [month, ready, userId])
+  }, [month, ready, userId, reservaCashUsd, modules.moduleReels, modules.moduleHistorias])
 
   useEffect(() => {
     fetch()

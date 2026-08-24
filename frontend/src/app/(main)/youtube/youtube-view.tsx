@@ -5,6 +5,8 @@ import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { backendAuthHeaders } from '@/lib/api'
 import { formatK, formatCash, formatIntegerEsAr } from '@/shared/lib/format-utils'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { formatDateInTimeZone } from '@/shared/lib/tenant-time'
 
 type PerfSnapshot = { date: string; views: number; likes: number; comments: number }
 type VideoMetrics = {
@@ -83,6 +85,7 @@ function calendarYm(): string {
 export default function YouTubePage() {
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const apiBase =
     (process.env.NEXT_PUBLIC_BACKEND_URL || '').trim().replace(/\/$/, '') || '/api-backend'
   const [monthMode, setMonthMode] = useState<'all' | 'current' | 'comparison'>('all')
@@ -674,7 +677,7 @@ function VideoDetailPanel({
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="text-[15px] font-semibold leading-snug text-[var(--text)]">{title}</div>
-            <div className="mt-1 text-[11px] text-[var(--text3)]">{formatPublishedDate(v.published_at)}</div>
+            <div className="mt-1 text-[11px] text-[var(--text3)]">{formatPublishedDate(v.published_at, timezone)}</div>
           </div>
           <div className="flex flex-shrink-0 gap-2">
             <button
@@ -908,16 +911,11 @@ function recentMonthOptions(count: number): string[] {
   return out
 }
 
-function formatPublishedDate(value: string | null | undefined): string {
+function formatPublishedDate(value: string | null | undefined, timeZone: string): string {
   if (!value) return '—'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return '—'
-  return new Intl.DateTimeFormat('es-AR', {
-    timeZone: 'America/Argentina/Buenos_Aires',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(d)
+  return formatDateInTimeZone(d, timeZone)
 }
 
 function formatMonthLabel(ym: string): string {

@@ -6,10 +6,10 @@ import { useEffect, useState } from 'react'
 function hasSession(): boolean {
   if (typeof window === 'undefined') return false
   return Boolean(
-    sessionStorage.getItem('evoluciona_token') ||
-      sessionStorage.getItem('access_token') ||
-      sessionStorage.getItem('token') ||
-      sessionStorage.getItem('auth_token')
+    sessionStorage.getItem('access_token') ||
+      sessionStorage.getItem('auth_token') ||
+      sessionStorage.getItem('evoluciona_token') ||
+      sessionStorage.getItem('token')
   )
 }
 

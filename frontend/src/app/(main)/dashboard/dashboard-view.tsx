@@ -1,10 +1,11 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { formatCash } from '@/shared/lib/format-utils'
+import { calendarPartsInTimeZone } from '@/shared/lib/tenant-time'
 import { apiFetch } from '@/lib/api'
 import { Line, Doughnut, Bar } from '@/shared/components/charts-lazy'
 import { calcFunnel, type LeadRow } from '@/features/leads/services/leads-analytics'
@@ -99,14 +100,6 @@ function CashBarChart({ labels, values, prevValues, activeIndex, onBarClick, com
       )}
     </div>
   )
-}
-
-type TypeformData = {
-  total: number
-  totalAll: number
-  avgConviction: number
-  programs: string[]
-  data: Record<string, { label: string; count: number }[]>
 }
 
 type BioMetrics = {
@@ -346,35 +339,26 @@ function classifyLeadChatSource(l: LeadRow): 'Historias' | 'Reels' | 'Perfil' | 
   return 'Otros'
 }
 
-/** Calendario (año, mes, día) en una zona horaria IANA (uso: “hoy” = Argentina, alineado al backend). */
-function calendarPartsInTimeZone(date: Date, timeZone: string): { year: number; month: number; day: number } {
-  const dtf = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' })
-  const parts = dtf.formatToParts(date)
-  const n = (t: string) => Number(parts.find(p => p.type === t)?.value ?? 0)
-  return { year: n('year'), month: n('month'), day: n('day') }
-}
-
-const AR_TZ = 'America/Argentina/Buenos_Aires'
-
-function todayArgentinaParts(): { year: number; month: number; day: number } {
-  return calendarPartsInTimeZone(new Date(), AR_TZ)
-}
-
-/** YYYY-MM-DD en calendario Argentina (ISO con hora → convierte; evita cortar UTC y desfasar un día). */
-function publishedDateKey(publishedAt: string): string {
+/** YYYY-MM-DD en calendario del tenant (ISO con hora → convierte; evita cortar UTC y desfasar un día). */
+function publishedDateKey(publishedAt: string, timeZone: string): string {
   const s = String(publishedAt || '').trim()
   if (!s) return ''
   const ms = Date.parse(s)
   if (!Number.isNaN(ms)) {
-    const p = calendarPartsInTimeZone(new Date(ms), AR_TZ)
+    const p = calendarPartsInTimeZone(new Date(ms), timeZone)
     return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`
   }
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
   return m ? `${m[1]}-${m[2]}-${m[3]}` : ''
 }
 
-function contentInPublishedRange(c: { published_at: string }, start: string, end: string): boolean {
-  const d = publishedDateKey(c.published_at)
+function contentInPublishedRange(
+  c: { published_at: string },
+  start: string,
+  end: string,
+  timeZone: string,
+): boolean {
+  const d = publishedDateKey(c.published_at, timeZone)
   if (!d) return false
   return d >= start && d <= end
 }
@@ -559,15 +543,13 @@ function emptyDashForMonth(month: string): DashData {
 
 export default function DashboardPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { timezone, modules } = useCompanyConfig()
   const { ready, userId } = useAuthUser()
   const [data, setData] = useState<DashData | null>(null)
   const [bioMetrics, setBioMetrics] = useState<BioMetrics | null>(null)
   const [view, setView] = useState<'mensual' | 'semanal' | 'diaria'>('mensual')
   const [selectedDay, setSelectedDay] = useState<number | null>(null)   // 1-based day of month
   const [selectedWeek, setSelectedWeek] = useState<number | null>(null) // 0-based week index
-  const [typeform, setTypeform] = useState<TypeformData | null>(null)
-  const [tfMonth, setTfMonth] = useState(month)
-  const [tfProgram, setTfProgram] = useState<string>('')
   const apiBase =
     (process.env.NEXT_PUBLIC_BACKEND_URL || '').trim().replace(/\/$/, '') || '/api-backend'
 
@@ -587,23 +569,23 @@ export default function DashboardPage() {
     let prevLeadsData: LeadRow[] = []
     let prevAllLeadsData: LeadRow[] = []
     const settled = await Promise.allSettled([
-      fetchReelsAsContent(month, userId),
-      fetchReelsAsContent(prev, userId),
+      modules.moduleReels ? fetchReelsAsContent(month, userId) : Promise.resolve([]),
+      modules.moduleReels ? fetchReelsAsContent(prev, userId) : Promise.resolve([]),
       fetchLeadsForMonth(month, userId),
       fetchLeadsForMonth(prev, userId),
       fetchLeadsAllForMonth(month, userId),
       fetchLeadsAllForMonth(prev, userId),
       fetchTeamDashboardDaily(month, userId),
-      fetchStoriesAsContent(month, userId),
-      fetchYoutubeAsContent(month, userId),
-      fetchStoriesAsContent(prev, userId),
-      fetchYoutubeAsContent(prev, userId),
-      fetchReelsMetricsChats(month, userId),
-      fetchReelsMetricsChats(prev, userId),
-      fetchStoriesMetricsChats(month, userId),
-      fetchStoriesMetricsChats(prev, userId),
-      fetchBioMetricsLeads(month, userId, apiBase),
-      fetchBioMetricsLeads(prev, userId, apiBase),
+      modules.moduleHistorias ? fetchStoriesAsContent(month, userId) : Promise.resolve([]),
+      modules.moduleYoutube ? fetchYoutubeAsContent(month, userId) : Promise.resolve([]),
+      modules.moduleHistorias ? fetchStoriesAsContent(prev, userId) : Promise.resolve([]),
+      modules.moduleYoutube ? fetchYoutubeAsContent(prev, userId) : Promise.resolve([]),
+      modules.moduleReels ? fetchReelsMetricsChats(month, userId) : Promise.resolve(0),
+      modules.moduleReels ? fetchReelsMetricsChats(prev, userId) : Promise.resolve(0),
+      modules.moduleHistorias ? fetchStoriesMetricsChats(month, userId) : Promise.resolve(0),
+      modules.moduleHistorias ? fetchStoriesMetricsChats(prev, userId) : Promise.resolve(0),
+      modules.moduleBio ? fetchBioMetricsLeads(month, userId, apiBase) : Promise.resolve(0),
+      modules.moduleBio ? fetchBioMetricsLeads(prev, userId, apiBase) : Promise.resolve(0),
     ])
     const currReelRows = settled[0].status === 'fulfilled' ? settled[0].value : []
     const prevReelRows = settled[1].status === 'fulfilled' ? settled[1].value : []
@@ -702,7 +684,7 @@ export default function DashboardPage() {
     const rawPrevDailyCash = [...prevDailyCash]
     for (let i = 1; i < prevDailyCash.length; i++) prevDailyCash[i] += prevDailyCash[i - 1]
 
-    const arNow = todayArgentinaParts()
+    const arNow = calendarPartsInTimeZone(new Date(), timezone)
     const prevCashAtDay = prevDailyCash[Math.min(arNow.day - 1, prevDailyCash.length - 1)] || 0
 
     // Calls report — fecha de llamada agendada (call_at legacy o scheduled_at / columna call en BD)
@@ -767,7 +749,7 @@ export default function DashboardPage() {
         leads: currLeads.length,
       },
     })
-  }, [month, ready, userId, apiBase])
+  }, [month, ready, userId, apiBase, timezone, modules.moduleReels, modules.moduleHistorias, modules.moduleYoutube, modules.moduleBio])
 
   useEffect(() => { fetchData() }, [fetchData])
   useEffect(() => {
@@ -801,13 +783,7 @@ export default function DashboardPage() {
     }
     loadBioMetrics()
   }, [apiBase, month, ready, userId])
-  useEffect(() => { setTfMonth(month); setTfProgram(''); setSelectedDay(null); setSelectedWeek(null) }, [month])
-  useEffect(() => {
-    setTypeform(null)
-    const params = new URLSearchParams({ month: tfMonth })
-    if (tfProgram) params.set('programa', tfProgram)
-    fetch(`/api/typeform?${params}`).then(r => r.json()).then(d => { if (d.data) setTypeform(d) }).catch(() => {})
-  }, [tfMonth, tfProgram])
+  useEffect(() => { setSelectedDay(null); setSelectedWeek(null) }, [month])
 
   // Custom tooltip for line chart — refs MUST be before early return
   const chartTooltipRef = useRef<HTMLDivElement>(null)
@@ -822,7 +798,7 @@ export default function DashboardPage() {
   const [y, m] = month.split('-').map(Number)
   const daysInMonth = new Date(y, m, 0).getDate()
 
-  const arToday = todayArgentinaParts()
+  const arToday = calendarPartsInTimeZone(new Date(), timezone)
   const isMonthCurrent = arToday.year === y && arToday.month === m
   const dayNow = isMonthCurrent ? arToday.day : daysInMonth
 
@@ -873,7 +849,7 @@ export default function DashboardPage() {
     if (!wg) return 0
     const startStr = `${y}-${padYm(m)}-${padYm(wg.startDay)}`
     const endStr = `${y}-${padYm(m)}-${padYm(wg.endDay)}`
-    return dashData.rawContent.filter(c => contentInPublishedRange(c, startStr, endStr)).length
+    return dashData.rawContent.filter(c => contentInPublishedRange(c, startStr, endStr, timezone)).length
   }
 
   const setterSumInWeekIdx = (wi: number) => {
@@ -990,7 +966,7 @@ export default function DashboardPage() {
 
   // Filter content by published_at date
   const viewContent = viewRange
-    ? dashData.rawContent.filter(c => contentInPublishedRange(c, viewRange.start, viewRange.end))
+    ? dashData.rawContent.filter(c => contentInPublishedRange(c, viewRange.start, viewRange.end, timezone))
     : dashData.rawContent
   const viewBio = viewRange ? [] : dashData.rawBio // bio has no daily dates
 

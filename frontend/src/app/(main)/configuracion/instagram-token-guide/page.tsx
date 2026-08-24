@@ -15,7 +15,7 @@ export default function InstagramTokenGuidePage() {
       <div className="glass-card p-6">
         <h1 className="text-xl font-semibold tracking-tight text-white">Guía: Token de Instagram (larga duración)</h1>
         <p className="mt-2 text-sm text-[var(--text2)]">
-          Seguí estos pasos para generar un token válido por 60 días y cargarlo en ATV MKT.
+          Seguí estos pasos para generar un token válido por 60 días y cargarlo en la app.
         </p>
       </div>
 
@@ -34,7 +34,7 @@ export default function InstagramTokenGuidePage() {
               https://developers.facebook.com/tools/explorer
             </a>
           </p>
-          <p>Seleccionar app <span className="font-semibold text-white">AVT MKT</span> en el dropdown "App de Meta".</p>
+          <p>Seleccioná la app de Meta del cliente en el dropdown "App de Meta".</p>
           <p>En "Usuario o página" seleccionar <span className="font-semibold text-white">Token del usuario</span>.</p>
         </div>
       </section>
@@ -64,7 +64,7 @@ export default function InstagramTokenGuidePage() {
         </div>
         <pre className="mt-3 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg3)] p-4 text-xs text-white">
           <code>
-            https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange_token&client_id=979290131129376&client_secret=TU_CLAVE_SECRETA&fb_exchange_token=TOKEN_CORTO
+            https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange_token&client_id=TU_APP_ID&client_secret=TU_CLAVE_SECRETA&fb_exchange_token=TOKEN_CORTO
           </code>
         </pre>
         <p className="mt-3 text-sm text-[var(--text2)]">Copiar el <span className="font-semibold text-white">access_token</span> del JSON que devuelve.</p>
@@ -77,7 +77,7 @@ export default function InstagramTokenGuidePage() {
           <li>Volver a Conexiones API → Instagram.</li>
           <li>Pegar el token nuevo en <span className="font-semibold text-white">ACCESS TOKEN</span>.</li>
           <li>
-            Confirmar que Instagram User ID sea <span className="font-mono text-white">17841400159563968</span>.
+            Pegar el Instagram User ID de la cuenta del cliente (Graph API → Instagram → user id).
           </li>
           <li>Hacer clic en <span className="font-semibold text-white">GUARDAR</span>.</li>
         </ol>

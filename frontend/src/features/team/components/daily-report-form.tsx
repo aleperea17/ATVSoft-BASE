@@ -5,6 +5,8 @@ import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { useToast } from '@/shared/components/toast'
 import { formatCash } from '@/shared/lib/format-utils'
 import { apiFetch } from '@/lib/api'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 type TeamMemberOption = { id: number; nombre: string }
 
@@ -106,6 +108,7 @@ function errMessage(data: unknown): string {
 
 export function DailyReportSection({ role }: Props) {
   const { ready, userId } = useAuthUser()
+  const { timezone, reservaCashUsd } = useCompanyConfig()
   const { toast } = useToast()
   const [members, setMembers] = useState<TeamMemberOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -121,7 +124,7 @@ export function DailyReportSection({ role }: Props) {
   const marketingCountFetchGen = useRef(0)
   const [closerKind, setCloserKind] = useState<CloserKind>('ventas')
 
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayIsoInTimeZone(timezone)
 
   const [form, setForm] = useState<DailyReport>({
     date: today,
@@ -482,7 +485,7 @@ export function DailyReportSection({ role }: Props) {
         setShowForm(false)
       }
       void fetchMembers()
-      window.dispatchEvent(new Event('atvmkt-team-reports-changed'))
+      window.dispatchEvent(new Event('atv-team-reports-changed'))
     } catch {
       toast('No se pudo guardar el reporte.')
     } finally {
@@ -690,16 +693,20 @@ export function DailyReportSection({ role }: Props) {
                   ])}
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {numField('ingreso', 'Ingreso / Cash Collected (€)', true)}
-                  {numField('facturacion', 'Facturación (€)', true)}
+                  {numField('ingreso', 'Ingreso / Cash Collected ($)', true)}
+                  {numField('facturacion', 'Facturación ($)', true)}
                   {numField(
                     'reservas',
-                    'Reservas (€300 c/u)',
+                    reservaCashUsd > 0
+                      ? `Reservas (${formatCash(reservaCashUsd)} c/u)`
+                      : 'Reservas',
                     false,
                     fieldLabelClass,
-                    <div className="mt-1.5 text-[11px] text-[var(--text3)]">
-                      Cash reservas: €{(form.reservas * 300).toLocaleString('es')}
-                    </div>,
+                    reservaCashUsd > 0 ? (
+                      <div className="mt-1.5 text-[11px] text-[var(--text3)]">
+                        Cash reservas: {formatCash(form.reservas * reservaCashUsd)}
+                      </div>
+                    ) : undefined,
                   )}
                 </div>
                 {numField('seguimiento', 'Leads en seguimiento (de las llamadas de hoy)')}
@@ -779,7 +786,7 @@ export function DailyReportSection({ role }: Props) {
                   value={form.objecionMiedo}
                   onChange={(e) => setForm((f) => ({ ...f, objecionMiedo: e.target.value }))}
                   rows={3}
-                  placeholder="Ej.: Me lo tengo que pensar ya que estoy viendo otras mentorías para ingresar…"
+                  placeholder="Ej.: Me lo tengo que pensar, estoy comparando opciones…"
                   className="w-full resize-y rounded-lg border border-[var(--border2)] bg-[var(--bg3)] px-3 py-2 text-[13px] text-[var(--text)] outline-none focus:border-[var(--text3)]"
                 />
               </div>
@@ -815,7 +822,7 @@ export function DailyReportSection({ role }: Props) {
                   value={form.insightsMarketingLlamada}
                   onChange={(e) => setForm((f) => ({ ...f, insightsMarketingLlamada: e.target.value }))}
                   rows={4}
-                  placeholder="Ej.: Más contenido sobre sistemas y SOPs internos de ATV; más casos de éxito en el día a día…"
+                  placeholder="Ej.: Más contenido sobre sistemas y procesos; más casos de éxito en el día a día…"
                   className="w-full resize-y rounded-lg border border-[var(--border2)] bg-[var(--bg3)] px-3 py-2 text-[13px] text-[var(--text)] outline-none focus:border-[var(--text3)]"
                 />
               </div>

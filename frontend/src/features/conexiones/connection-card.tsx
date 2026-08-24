@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useState } from 'react'
 import { backendAuthHeaders } from '@/lib/api'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { useMonth } from '@/shared/hooks/use-month'
+import { useCompanyConfig } from '@/shared/components/app-providers'
 import type { ConnectionPlatform } from './connection-platforms'
 import { ClaudeSaldoHint } from './claude-saldo-hint'
 
@@ -62,6 +63,7 @@ function ConnectionCardInner({
   onSyncComplete,
 }: Props) {
   const isSetup = cardLayout === 'setup'
+  const { timezone } = useCompanyConfig()
   const [form, setForm] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
@@ -87,13 +89,13 @@ function ConnectionCardInner({
     setMonth: setCalendlySyncMonth,
     options: calendlySyncMonthOptions,
     label: calendlySyncMonthLabel,
-  } = useMonth()
+  } = useMonth(timezone)
   const {
     month: ghlSyncMonth,
     setMonth: setGhlSyncMonth,
     options: ghlSyncMonthOptions,
     label: ghlSyncMonthLabel,
-  } = useMonth()
+  } = useMonth(timezone)
 
   const isConnected =
     !platform.infoOnly && connection && Object.values(connection.credentials).some((v) => v?.trim())

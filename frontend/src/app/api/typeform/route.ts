@@ -1,30 +1,49 @@
 import { NextResponse } from 'next/server'
 
-const KNOWN_PROGRAMS = ['Mentoría', 'Mentoria', 'Advantage', 'Boost', 'Mastermind']
+const EMPTY = {
+  total: 0,
+  totalAll: 0,
+  avgConviction: 0,
+  programs: [] as string[],
+  data: {} as Record<string, { label: string; count: number }[]>,
+}
 
-// GET /api/typeform?month=2026-03&programa=Mentoría
+function parseFieldMap(): Record<string, string> {
+  const raw = process.env.TYPEFORM_FIELD_MAP?.trim()
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) out[k] = v.trim()
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function knownPrograms(): string[] {
+  const raw = process.env.TYPEFORM_PROGRAMS?.trim()
+  if (!raw) return []
+  return raw.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+// GET /api/typeform?month=2026-03&programa=Nombre
 export async function GET(request: Request) {
-  const token = process.env.TYPEFORM_API_KEY
-  if (!token) {
-    return NextResponse.json({
-      total: 0,
-      totalAll: 0,
-      avgConviction: 0,
-      programs: [],
-      data: {
-        tiempoDecision: [],
-        problemas: [],
-        comoConocio: [],
-        motivacion: [],
-        impedimento: [],
-      },
-    })
+  const token = process.env.TYPEFORM_API_KEY?.trim()
+  const formId = process.env.TYPEFORM_FORM_ID?.trim()
+  if (!token || !formId) {
+    return NextResponse.json(EMPTY)
   }
 
-  const formId = 'Xwop0t7t' // ATV Forms (Onboarding)
   const url = new URL(request.url)
   const month = url.searchParams.get('month')
-  const programaFilter = url.searchParams.get('programa') // e.g. "Mentoría"
+  const programaFilter = url.searchParams.get('programa')
+  const fieldMap = parseFieldMap()
+  const catalog = knownPrograms()
+  const convictionFieldId = process.env.TYPEFORM_CONVICTION_FIELD_ID?.trim() || ''
 
   try {
     let apiUrl = `https://api.typeform.com/forms/${formId}/responses?page_size=200`
@@ -39,14 +58,6 @@ export async function GET(request: Request) {
     if (!res.ok) return NextResponse.json({ error: 'Typeform API error' }, { status: 500 })
     const data = await res.json()
 
-    const fieldMap: Record<string, string> = {
-      'yYToXWN8fXnc': 'tiempoDecision',
-      'h0AQWvLZ6RJk': 'problemas',
-      '6jEkLrPR1gkc': 'comoConocio',
-      'OnWWSQD925ac': 'motivacion',
-      '4RCFK9h4aO35': 'impedimento',
-    }
-
     const counts: Record<string, Record<string, number>> = {}
     for (const key of Object.values(fieldMap)) counts[key] = {}
 
@@ -54,26 +65,29 @@ export async function GET(request: Request) {
     const programsFound = new Set<string>()
     let filteredTotal = 0
 
+    const matchesCatalog = (label: string) => {
+      if (catalog.length === 0) return false
+      const low = label.toLowerCase()
+      return catalog.some((p) => low.includes(p.toLowerCase()))
+    }
+
     for (const item of data.items || []) {
-      // Detect program for this response
       let responseProgram: string | null = null
       for (const ans of item.answers || []) {
         if (ans.type === 'choice') {
           const label = ans.choice?.label || ''
-          if (KNOWN_PROGRAMS.some(p => label.toLowerCase().includes(p.toLowerCase()))) {
+          if (matchesCatalog(label)) {
             responseProgram = label
             programsFound.add(label)
           }
         }
       }
 
-      // Filter by programa if specified
       if (programaFilter && responseProgram !== programaFilter) continue
       filteredTotal++
 
       for (const ans of item.answers || []) {
-        // Conviction scale
-        if (ans.field?.id === '6h3NmWdTWaKu' && ans.type === 'number') {
+        if (convictionFieldId && ans.field?.id === convictionFieldId && ans.type === 'number') {
           convictionScores.push(Number(ans.number) || 0)
           continue
         }
@@ -91,15 +105,12 @@ export async function GET(request: Request) {
       }
     }
 
-    // Also detect programs even when filtering (scan all items for program discovery)
     if (programaFilter) {
       for (const item of data.items || []) {
         for (const ans of item.answers || []) {
           if (ans.type === 'choice') {
             const label = ans.choice?.label || ''
-            if (KNOWN_PROGRAMS.some(p => label.toLowerCase().includes(p.toLowerCase()))) {
-              programsFound.add(label)
-            }
+            if (matchesCatalog(label)) programsFound.add(label)
           }
         }
       }

@@ -6,11 +6,8 @@ import { useToast } from '@/shared/components/toast'
 import { formatCash, formatIsoDateDdMmYyyy } from '@/shared/lib/format-utils'
 import { apiFetch, formatApiDetail } from '@/lib/api'
 import { PAYMENT_CONCEPTOS, PAYMENT_METODOS, type LeadPayment, type TeamMemberOption } from './types'
-
-function todayIso(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 function rolLabel(rol: string): string {
   if (rol === 'setter') return 'Setter'
@@ -45,6 +42,8 @@ export function RegisterPaymentModal({
   onSaved,
 }: Props) {
   const { toast } = useToast()
+  const { timezone } = useCompanyConfig()
+  const todayIso = () => todayIsoInTimeZone(timezone)
   const [members, setMembers] = useState<TeamMemberOption[]>([])
   const [history, setHistory] = useState<LeadPayment[]>([])
   const [saving, setSaving] = useState(false)
@@ -202,7 +201,7 @@ export function RegisterPaymentModal({
 
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="mb-1.5 block text-[11px] font-medium text-[var(--text2)]">Monto (€)</label>
+          <label className="mb-1.5 block text-[11px] font-medium text-[var(--text2)]">Monto ($)</label>
           <input
             type="text"
             inputMode="decimal"
@@ -235,7 +234,7 @@ export function RegisterPaymentModal({
         {currentContract == null ? (
           <div className="col-span-2">
             <label className="mb-1.5 block text-[11px] font-medium text-[var(--text2)]">
-              Precio del contrato (€)
+              Precio del contrato ($)
             </label>
             <input
               type="text"

@@ -8,6 +8,10 @@ export type LeadRow = Record<string, unknown> & {
   email?: string | null
   objetivo?: string | null
   ingresos_rango?: string | null
+  setter?: string | null
+  closer?: string | null
+  setter_member_id?: number | null
+  closer_member_id?: number | null
 }
 
 export type LeadsFunnel = {
@@ -35,20 +39,17 @@ export type WeekMetrics = {
   cierres: number[]
   /** Cash por bucket: ingresos de reportes closer ventas. El embudo mensual `ingresos` es columna Pagó. */
   ingresos: number[]
-  /** Facturación en euros (mismo criterio que `funnel.facturacion` / `leadFacturacionUsd`) por bucket semanal. */
+  /** Facturación en USD (mismo criterio que `funnel.facturacion` / `leadFacturacionUsd`) por bucket semanal. */
   facturacion: number[]
   noShows: number[]
 }
 
 export type CashCollectedComposition = {
-  /** Suma columna Pagó en leads del mes. */
+  /** Suma de lead_payment con fecha_cobro en el mes. */
   pago: number
   /** Formularios de seguimiento del mes (informativo; no suma al cash). */
   seguimiento: number
 }
-
-/** Cash fijo por reserva declarada en reportes closer ventas. */
-export const RESERVA_CASH_EUR = 300
 
 export type LeadsAnalytics = LeadsFunnel & {
   chatsStories: number
@@ -68,6 +69,17 @@ export type LeadsAnalytics = LeadsFunnel & {
   byWeek: WeekMetrics
   byWeekDay: { [K in keyof WeekMetrics]: number[][] } // [4 weeks][7 days]
   cashCollectedComposition: CashCollectedComposition
+  /** Agendas declaradas en reportes setter (solo para tasa de agendamiento). */
+  reportAgendas: number
+  reportAgendasByWeek: number[]
+  /** Shows + no shows (llamadas con desenlace). */
+  resueltas: number
+  /** Llamadas del mes aún sin desenlace (Agendado / Pendiente / Re-agenda). */
+  sinDesenlace: number
+  coverageResueltas: number
+  coverageTotal: number
+  coveragePct: number
+  insufficientData: boolean
 }
 
 export type MemberMetrics = LeadsFunnel & {
@@ -79,19 +91,81 @@ export type MemberMetrics = LeadsFunnel & {
 // CORE CALCULATIONS
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+export function leadIsoDate(raw: unknown): string | null {
+  const s = String(raw ?? '').trim()
+  if (!s) return null
+  const head = s.includes('T') ? s.split('T')[0] : s.split(' ')[0]
+  return /^\d{4}-\d{2}-\d{2}$/.test(head) ? head : null
+}
+
+export function isoInMonth(iso: string | null | undefined, month: string): boolean {
+  return Boolean(iso && month && iso.startsWith(month))
+}
+
+function leadStatusKey(l: LeadRow): string {
+  return String(l.status ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .trim()
+    .toLowerCase()
+}
+
+const SHOW_STATUSES = new Set(['cerrado', 'seguimiento', 'descalificado'])
+const OPEN_STATUSES = new Set(['agendado', 'pendiente', 're-agenda', 'reagenda'])
+
+export function leadAgendaIso(l: LeadRow): string | null {
+  return leadIsoDate(l.agendo) || leadIsoDate(l.scheduled_at) || leadIsoDate(l.call) || leadIsoDate(l.call_at)
+}
+
+export function leadCallIso(l: LeadRow): string | null {
+  return leadIsoDate(l.call) || leadIsoDate(l.scheduled_at) || leadIsoDate(l.call_at)
+}
+
 export function leadHasAgenda(l: LeadRow): boolean {
-  const ag = l.agendo
-  const hasAgendo = ag != null && String(ag).trim() !== ''
-  return !!(l.scheduled_at || l.call_at || l.call || hasAgendo)
+  return leadAgendaIso(l) != null
 }
 
 export function leadHasShow(l: LeadRow): boolean {
-  const st = String(l.status ?? '').trim().toLowerCase()
-  return leadHasAgenda(l) && st !== 'no show'
+  const st = leadStatusKey(l)
+  return SHOW_STATUSES.has(st) && leadCallIso(l) != null
+}
+
+export function leadIsNoShow(l: LeadRow): boolean {
+  return leadStatusKey(l) === 'no show'
 }
 
 export function leadIsCierre(l: LeadRow): boolean {
-  return String(l.status ?? '').trim().toLowerCase() === 'cerrado'
+  return leadStatusKey(l) === 'cerrado'
+}
+
+export function leadIsAgendaInMonth(l: LeadRow, month: string): boolean {
+  return isoInMonth(leadAgendaIso(l), month)
+}
+
+export function leadIsShowInMonth(l: LeadRow, month: string): boolean {
+  return leadHasShow(l) && isoInMonth(leadCallIso(l), month)
+}
+
+export function leadIsNoShowInMonth(l: LeadRow, month: string): boolean {
+  if (!leadIsNoShow(l)) return false
+  return isoInMonth(leadCallIso(l), month) || isoInMonth(leadAgendaIso(l), month)
+}
+
+export function leadIsCierreInMonth(l: LeadRow, month: string): boolean {
+  if (!leadIsCierre(l)) return false
+  return isoInMonth(leadCallIso(l), month) || isoInMonth(leadAgendaIso(l), month)
+}
+
+export function leadIsOpenInMonth(l: LeadRow, month: string): boolean {
+  if (!OPEN_STATUSES.has(leadStatusKey(l))) return false
+  return isoInMonth(leadCallIso(l), month) || isoInMonth(leadAgendaIso(l), month)
+}
+
+export function leadLooksLikeAds(l: LeadRow): boolean {
+  const blob = [l.origin, l.entry_channel, l.entry_funnel, l.keyword, l.agenda_point]
+    .map((v) => String(v || '').toLowerCase())
+    .join(' ')
+  return /\bads?\b|anuncio|paid|facebook|meta ads|google ads/.test(blob)
 }
 
 function textLooksLikeBioTraffic(s: string): boolean {
@@ -133,17 +207,17 @@ export function classifyLeadChatSource(l: LeadRow): LeadChatSource {
 
 export type FunnelLeadStep = 'CHATS' | 'CONVERSACIONES' | 'AGENDAS' | 'SHOWS' | 'CIERRES'
 
-export function filterLeadsForFunnelStep(leads: LeadRow[], step: FunnelLeadStep): LeadRow[] {
+export function filterLeadsForFunnelStep(leads: LeadRow[], step: FunnelLeadStep, month?: string): LeadRow[] {
   switch (step) {
     case 'CHATS':
     case 'CONVERSACIONES':
       return leads
     case 'AGENDAS':
-      return leads.filter(leadHasAgenda)
+      return month ? leads.filter((l) => leadIsAgendaInMonth(l, month)) : leads.filter(leadHasAgenda)
     case 'SHOWS':
-      return leads.filter(leadHasShow)
+      return month ? leads.filter((l) => leadIsShowInMonth(l, month)) : leads.filter(leadHasShow)
     case 'CIERRES':
-      return leads.filter(leadIsCierre)
+      return month ? leads.filter((l) => leadIsCierreInMonth(l, month)) : leads.filter(leadIsCierre)
     default:
       return leads
   }
@@ -170,12 +244,13 @@ export function sortLeadsForFunnelStep(leads: LeadRow[], step: FunnelLeadStep): 
 
 export function calcFunnel(leads: LeadRow[], conversaciones?: number): LeadsFunnel {
   const agendas = leads.filter(leadHasAgenda).length
-  const noShows = leads.filter(l => String(l.status ?? '').trim().toLowerCase() === 'no show').length
+  const noShows = leads.filter(leadIsNoShow).length
   const shows = leads.filter(leadHasShow).length
   const cierres = leads.filter(leadIsCierre).length
   const ingresos = leads.reduce((s, l) => s + (Number(l.payment) || 0), 0)
   const facturacion = leads.reduce((s, l) => s + (Number(l.revenue) || 0), 0)
   const conv = conversaciones ?? leads.length
+  const resueltas = shows + noShows
 
   return {
     chats: 0,
@@ -183,7 +258,7 @@ export function calcFunnel(leads: LeadRow[], conversaciones?: number): LeadsFunn
     agendas, shows, noShows, cierres, ingresos, facturacion,
     ticketPromedio: cierres > 0 ? ingresos / cierres : 0,
     closeRate: shows > 0 ? (cierres / shows) * 100 : 0,
-    showUpRate: agendas > 0 ? ((agendas - noShows) / agendas) * 100 : 0,
+    showUpRate: resueltas > 0 ? (shows / resueltas) * 100 : 0,
     tasaAgendamiento: conv > 0 ? (agendas / conv) * 100 : 0,
     cashPorAgenda: agendas > 0 ? ingresos / agendas : 0,
     cashPorShow: shows > 0 ? ingresos / shows : 0,
@@ -250,7 +325,10 @@ export function monthRangeIso(month: string): { desde: string; hasta: string } |
   return { desde, hasta }
 }
 
-export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow[]; analytics: LeadsAnalytics; conversaciones: number }> {
+export async function getLeadsAnalytics(
+  month: string,
+  opts?: { reservaCashUsd?: number; includeReels?: boolean; includeStories?: boolean },
+): Promise<{ leads: LeadRow[]; analytics: LeadsAnalytics; conversaciones: number }> {
   const leads: LeadRow[] = []
   const setterReports: Record<string, unknown>[] = []
   const closerReports: Record<string, unknown>[] = []
@@ -260,11 +338,19 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
   let seguimientoTotal = 0
   let chatsReels = 0
   let chatsStories = 0
+  let monthPayments: { monto: number; fecha_cobro: string }[] = []
   try {
-    const leadsReq = apiFetch(`/leads?month=${encodeURIComponent(month)}`)
+    const leadsReq = apiFetch('/leads?include_all=true')
     const programsReq = apiFetch('/programs')
-    const reelsMetricsReq = apiFetch(`/reels/metrics?month=${encodeURIComponent(month)}`)
-    const storiesMetricsReq = apiFetch(`/stories/metrics?month=${encodeURIComponent(month)}`)
+    const paymentsReq = apiFetch(`/cobranzas/pagos-mes?month=${encodeURIComponent(month)}`)
+    const includeReels = opts?.includeReels !== false
+    const includeStories = opts?.includeStories !== false
+    const reelsMetricsReq = includeReels
+      ? apiFetch(`/reels/metrics?month=${encodeURIComponent(month)}`)
+      : Promise.resolve(new Response('{}', { status: 204 }))
+    const storiesMetricsReq = includeStories
+      ? apiFetch(`/stories/metrics?month=${encodeURIComponent(month)}`)
+      : Promise.resolve(new Response('{}', { status: 204 }))
     const segReq =
       range != null
         ? apiFetch(`/team/seguimiento-reports/month?month=${encodeURIComponent(month)}`)
@@ -275,17 +361,27 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
             `/team/reports?desde=${encodeURIComponent(range.desde)}&hasta=${encodeURIComponent(range.hasta)}`,
           )
         : Promise.resolve(new Response('', { status: 400 }))
-    const [leadsRes, repRes, progRes, segRes, reelsMetricsRes, storiesMetricsRes] = await Promise.all([
+    const [leadsRes, repRes, progRes, segRes, reelsMetricsRes, storiesMetricsRes, payRes] = await Promise.all([
       leadsReq,
       reportsReq,
       programsReq,
       segReq,
       reelsMetricsReq,
       storiesMetricsReq,
+      paymentsReq,
     ])
     if (leadsRes.ok) {
       const j = (await leadsRes.json().catch(() => ({}))) as { leads?: LeadRow[] }
       if (Array.isArray(j.leads)) leads.push(...j.leads)
+    }
+    if (payRes.ok) {
+      const raw = await payRes.json().catch(() => [])
+      if (Array.isArray(raw)) {
+        monthPayments = raw.map((p: { monto?: number; fecha_cobro?: string }) => ({
+          monto: Number(p.monto) || 0,
+          fecha_cobro: String(p.fecha_cobro || '').slice(0, 10),
+        }))
+      }
     }
     if (progRes.ok) {
       const pj = (await progRes.json().catch(() => ({}))) as {
@@ -346,13 +442,13 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
       }
     }
 
-    if (reelsMetricsRes.ok) {
+    if (includeReels && reelsMetricsRes.ok) {
       const reelsMetricsData = (await reelsMetricsRes.json().catch(() => ({}))) as {
         chats_del_mes?: number
       }
       chatsReels = reelsMetricsData?.chats_del_mes ?? 0
     }
-    if (storiesMetricsRes.ok) {
+    if (includeStories && storiesMetricsRes.ok) {
       const storiesMetricsData = (await storiesMetricsRes.json().catch(() => ({}))) as {
         chats_del_mes?: number
       }
@@ -364,41 +460,48 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
 
   const chats = chatsReels + chatsStories
 
-  // Embudo y series: reportes diarios setter + closer (ventas); programas y revenue desde leads
   const sumField = (reports: Record<string, unknown>[], field: string) =>
     reports.reduce((s, r) => s + (Number(r[field]) || 0), 0)
 
   const conversaciones = sumField(setterReports, 'conversaciones')
-  const agendas = sumField(setterReports, 'agendas')
-  const shows = sumField(closerReports, 'shows')
-  const cierres = sumField(closerReports, 'cierres')
   const conversacionesStories = sumField(setterReports, 'conversaciones_stories')
   const conversacionesReels = sumField(setterReports, 'conversaciones_reels')
-  const agendasStories = sumField(setterReports, 'agendas_stories')
-  const agendasReels = sumField(setterReports, 'agendas_reels')
-  const agendasAds = sumField(setterReports, 'agendas_ads')
-  const showsOrganico = sumField(closerReports, 'shows_organico')
-  const showsAds = sumField(closerReports, 'shows_ads')
-  const cierresOrganico = sumField(closerReports, 'cierres_organico')
-  const cierresAds = sumField(closerReports, 'cierres_ads')
+  const reportAgendas = sumField(setterReports, 'agendas')
   const reservas = sumField(closerReports, 'reservas')
-  const cashReservas = reservas * RESERVA_CASH_EUR
-  /** Ingreso declarado en reportes closer (solo fallback facturación si no hay programa en leads). */
-  const ingresosReports = sumField(closerReports, 'ingreso')
-  const cashFromLeadsPayments = leads.reduce((s, l) => s + (Number(l.payment) || 0), 0)
-  /** Cash collected = columna Pagó. Los cobros de seguimiento ahora escriben lead_payment (no sumar de nuevo). */
-  const cashCollected = cashFromLeadsPayments
-  const noShows = Math.max(0, agendas - shows)
+  const reservaUnit = Number(opts?.reservaCashUsd) || 0
+  const cashReservas = reservas * reservaUnit
+
+  const agendaLeads = leads.filter((l) => leadIsAgendaInMonth(l, month))
+  const showLeads = leads.filter((l) => leadIsShowInMonth(l, month))
+  const noShowLeads = leads.filter((l) => leadIsNoShowInMonth(l, month))
+  const cierreLeads = leads.filter((l) => leadIsCierreInMonth(l, month))
+  const openLeads = leads.filter((l) => leadIsOpenInMonth(l, month))
+
+  const agendas = agendaLeads.length
+  const shows = showLeads.length
+  const noShows = noShowLeads.length
+  const cierres = cierreLeads.length
+  const resueltas = shows + noShows
+  const sinDesenlace = openLeads.length
+  const coverageTotal = resueltas + sinDesenlace
+  const coveragePct = coverageTotal > 0 ? (resueltas / coverageTotal) * 100 : 0
+  const insufficientData = resueltas < 10 || coveragePct < 20
+
+  const agendasStories = agendaLeads.filter((l) => classifyLeadChatSource(l) === 'Historias').length
+  const agendasReels = agendaLeads.filter((l) => classifyLeadChatSource(l) === 'Reels').length
+  const agendasAds = agendaLeads.filter(leadLooksLikeAds).length
+  const showsOrganico = showLeads.filter((l) => !leadLooksLikeAds(l)).length
+  const showsAds = showLeads.filter(leadLooksLikeAds).length
+  const cierresOrganico = cierreLeads.filter((l) => !leadLooksLikeAds(l)).length
+  const cierresAds = cierreLeads.filter(leadLooksLikeAds).length
+
+  const cashCollected = monthPayments.reduce((s, p) => s + p.monto, 0)
 
   const catalogDefined = Object.keys(programPrices).length > 0
-  const leadsWithProgramOfferedCount = leads.filter(
+  const leadsWithProgramOfferedCount = cierreLeads.filter(
     (l) => String(l.program_offered ?? '').trim() !== '',
   ).length
 
-  /**
-   * Facturación por programa: solo «Prog. comprado» (`program_offered` / `programa_ofrecido` en BD).
-   * `programada_ofrecido_llamada` no interviene aquí.
-   */
   const leadFacturacionUsd = (l: LeadRow): number => {
     const prog = String(l.program_offered ?? '').trim()
     const apiPriceRaw = l.program_price_usd
@@ -417,12 +520,11 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
     return Number(l.revenue) || 0
   }
 
-  const revenueLeads = leads.reduce((s, l) => s + leadFacturacionUsd(l), 0)
-  const facturacion = revenueLeads > 0 ? revenueLeads : ingresosReports
+  const facturacion = cierreLeads.reduce((s, l) => s + leadFacturacionUsd(l), 0)
 
   const billingUsesPrograms =
     catalogDefined ||
-    leads.some(
+    cierreLeads.some(
       (x) =>
         String(x.program_offered ?? '').trim() !== '' &&
         x.program_price_usd != null &&
@@ -450,8 +552,8 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
           ? cashCollected / cierres
           : 0,
     closeRate: shows > 0 ? (cierres / shows) * 100 : 0,
-    showUpRate: agendas > 0 ? (shows / agendas) * 100 : 0,
-    tasaAgendamiento: conversaciones > 0 ? (agendas / conversaciones) * 100 : 0,
+    showUpRate: resueltas > 0 ? (shows / resueltas) * 100 : 0,
+    tasaAgendamiento: conversaciones > 0 ? (reportAgendas / conversaciones) * 100 : 0,
     cashPorAgenda: agendas > 0 ? cashCollected / agendas : 0,
     cashPorShow: shows > 0 ? cashCollected / shows : 0,
     aov:
@@ -462,25 +564,18 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
           : 0,
   }
 
-  // Programs breakdown (solo programa comprado / facturación; no `programada_ofrecido_llamada`)
   const progMap: Record<string, { ventas: number; ingresos: number }> = {}
-  leads.forEach(l => {
+  cierreLeads.forEach((l) => {
     const p = String(l.program_offered ?? '').trim()
     if (!p) return
     progMap[p] = progMap[p] || { ventas: 0, ingresos: 0 }
     progMap[p].ventas++
-    if (catalogDefined) {
-      progMap[p].ingresos += leadFacturacionUsd(l)
-    } else {
-      progMap[p].ingresos += Number(l.payment) || 0
-    }
+    progMap[p].ingresos += leadFacturacionUsd(l)
   })
   const programas = Object.entries(progMap)
     .map(([nombre, v]) => ({ nombre, ...v }))
     .sort((a, b) => b.ingresos - a.ingresos)
 
-  // Weekly + daily distributions from daily_reports by actual date
-  const allReports = [...setterReports, ...closerReports]
   const byWeek: WeekMetrics = {
     agendas: [0, 0, 0, 0],
     conversaciones: [0, 0, 0, 0],
@@ -501,48 +596,35 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
     noShows: [z7(), z7(), z7(), z7()],
   }
 
-  allReports.forEach((r: Record<string, unknown>) => {
-    const date = new Date((r.date as string) + 'T12:00:00')
-    if (Number.isNaN(date.getTime())) return
-    const dayOfMonth = date.getDate()
-    const w = Math.min(3, Math.floor((dayOfMonth - 1) / 7))
-    const dow = (date.getDay() + 6) % 7 // Mon=0 Sun=6
-
-    const conv = Number(r.conversaciones) || 0
-    const ag = Number(r.agendas) || 0
-    const sh = Number(r.shows) || 0
-    const ci = Number(r.cierres) || 0
-    const ing = Number(r.ingreso) || 0
-
-    byWeek.conversaciones[w] += conv; byWeekDay.conversaciones[w][dow] += conv
-    byWeek.agendas[w] += ag;         byWeekDay.agendas[w][dow] += ag
-    byWeek.shows[w] += sh;           byWeekDay.shows[w][dow] += sh
-    byWeek.cierres[w] += ci;         byWeekDay.cierres[w][dow] += ci
-    byWeek.ingresos[w] += ing;       byWeekDay.ingresos[w][dow] += ing
-  })
-
-  // Facturación por día/semana: mismo `leadFacturacionUsd` que el embudo mensual (fecha vía `leadMetricDateIso`)
-  leads.forEach((l) => {
-    const bill = leadFacturacionUsd(l)
-    if (bill <= 0) return
-    const iso = leadMetricDateIso(l)
-    if (!iso) return
+  const addBucket = (iso: string | null | undefined, weekArr: number[], dayArr: number[][], amount = 1) => {
+    if (!iso || !isoInMonth(iso, month)) return
     const date = new Date(`${iso}T12:00:00`)
     if (Number.isNaN(date.getTime())) return
     const dayOfMonth = date.getDate()
     const w = Math.min(3, Math.floor((dayOfMonth - 1) / 7))
     const dow = (date.getDay() + 6) % 7
-    byWeek.facturacion[w] += bill
-    byWeekDay.facturacion[w][dow] += bill
-  })
-
-  // Compute noShows per week and per day
-  for (let w = 0; w < 4; w++) {
-    byWeek.noShows[w] = Math.max(0, byWeek.agendas[w] - byWeek.shows[w])
-    for (let d = 0; d < 7; d++) {
-      byWeekDay.noShows[w][d] = Math.max(0, byWeekDay.agendas[w][d] - byWeekDay.shows[w][d])
-    }
+    weekArr[w] += amount
+    dayArr[w][dow] += amount
   }
+
+  const reportAgendasByWeek = [0, 0, 0, 0]
+  setterReports.forEach((r: Record<string, unknown>) => {
+    addBucket(String(r.date || ''), byWeek.conversaciones, byWeekDay.conversaciones, Number(r.conversaciones) || 0)
+    const iso = String(r.date || '')
+    if (!iso || !isoInMonth(iso, month)) return
+    const date = new Date(`${iso}T12:00:00`)
+    if (Number.isNaN(date.getTime())) return
+    const w = Math.min(3, Math.floor((date.getDate() - 1) / 7))
+    reportAgendasByWeek[w] += Number(r.agendas) || 0
+  })
+  agendaLeads.forEach((l) => addBucket(leadAgendaIso(l), byWeek.agendas, byWeekDay.agendas))
+  showLeads.forEach((l) => addBucket(leadCallIso(l) || leadAgendaIso(l), byWeek.shows, byWeekDay.shows))
+  noShowLeads.forEach((l) => addBucket(leadCallIso(l) || leadAgendaIso(l), byWeek.noShows, byWeekDay.noShows))
+  cierreLeads.forEach((l) => {
+    addBucket(leadCallIso(l) || leadAgendaIso(l), byWeek.cierres, byWeekDay.cierres)
+    addBucket(leadCallIso(l) || leadAgendaIso(l), byWeek.facturacion, byWeekDay.facturacion, leadFacturacionUsd(l))
+  })
+  monthPayments.forEach((p) => addBucket(p.fecha_cobro, byWeek.ingresos, byWeekDay.ingresos, p.monto))
 
   return {
     leads,
@@ -566,9 +648,17 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
       byWeek,
       byWeekDay,
       cashCollectedComposition: {
-        pago: cashFromLeadsPayments,
+        pago: cashCollected,
         seguimiento: seguimientoTotal,
       },
+      reportAgendas,
+      reportAgendasByWeek,
+      resueltas,
+      sinDesenlace,
+      coverageResueltas: resueltas,
+      coverageTotal,
+      coveragePct,
+      insufficientData,
     },
   }
 }
@@ -580,9 +670,15 @@ export async function getLeadsAnalytics(month: string): Promise<{ leads: LeadRow
 export function getMemberMetrics(
   allLeads: LeadRow[],
   memberName: string,
-  field: 'setter' | 'closer'
+  field: 'setter' | 'closer',
+  memberId?: number,
 ): MemberMetrics {
-  const memberLeads = allLeads.filter(l => l[field] === memberName)
+  const idKey = field === 'setter' ? 'setter_member_id' : 'closer_member_id'
+  const memberLeads = allLeads.filter((l) => {
+    const lid = Number(l[idKey])
+    if (memberId && Number.isFinite(lid) && lid > 0) return lid === memberId
+    return l[field] === memberName
+  })
   const funnel = calcFunnel(memberLeads)
   return { ...funnel, name: memberName, leads: memberLeads }
 }

@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useCallback } from 'react'
-
-function getCurrentMonth(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
+import { useState, useCallback, useEffect, useRef } from 'react'
+import {
+  calendarPartsInTimeZone,
+  currentMonthInTimeZone,
+  DEFAULT_TIMEZONE,
+} from '@/shared/lib/tenant-time'
 
 function getMonthLabel(month: string): string {
   const [year, m] = month.split('-').map(Number)
@@ -13,20 +13,30 @@ function getMonthLabel(month: string): string {
   return date.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })
 }
 
-function getMonthOptions(): { value: string; label: string }[] {
+function getMonthOptions(timeZone: string): { value: string; label: string }[] {
   const options: { value: string; label: string }[] = []
-  const now = new Date()
+  const now = calendarPartsInTimeZone(new Date(), timeZone)
   for (let i = 0; i < 12; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    const d = new Date(now.year, now.month - 1 - i, 1)
     const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     options.push({ value, label: getMonthLabel(value) })
   }
   return options
 }
 
-export function useMonth() {
-  const [month, setMonth] = useState(getCurrentMonth)
-  const options = getMonthOptions()
+export function useMonth(timeZone: string = DEFAULT_TIMEZONE) {
+  const [month, setMonth] = useState(() => currentMonthInTimeZone(timeZone))
+  const tzRef = useRef(timeZone)
+
+  useEffect(() => {
+    if (tzRef.current === timeZone) return
+    const prevCurrent = currentMonthInTimeZone(tzRef.current)
+    const nextCurrent = currentMonthInTimeZone(timeZone)
+    tzRef.current = timeZone
+    setMonth((prev) => (prev === prevCurrent ? nextCurrent : prev))
+  }, [timeZone])
+
+  const options = getMonthOptions(timeZone)
   const label = getMonthLabel(month)
 
   const prev = useCallback(() => {

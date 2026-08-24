@@ -1,12 +1,13 @@
 'use client'
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { Modal } from '@/shared/components/modal'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { getMonthRange, formatCash } from '@/shared/lib/format-utils'
+import { todayIsoInTimeZone } from '@/shared/lib/tenant-time'
 
 type ContentType = 'reel' | 'historia' | 'story' | 'video'
 
@@ -324,6 +325,7 @@ type ContentFormModalProps = {
 
 function ContentFormModal({ open, onClose, item, onSave, title, contentType }: ContentFormModalProps) {
   const { userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const [form, setForm] = useState<Record<string, string>>({})
   const [mcTags, setMcTags] = useState<ManyChatTag[]>([])
   const [mcLoading, setMcLoading] = useState(false)
@@ -354,11 +356,11 @@ function ContentFormModal({ open, onClose, item, onSave, title, contentType }: C
         manychat_tag_name: item.manychat_tag_name || '',
       })
     } else {
-      setForm({ fecha: new Date().toISOString().split('T')[0] })
+      setForm({ fecha: todayIsoInTimeZone(timezone) })
     }
     setShowTagPicker(false)
     setTagSearch('')
-  }, [item, open])
+  }, [item, open, timezone])
 
   const set = (key: string, val: string) => setForm(prev => ({ ...prev, [key]: val }))
 

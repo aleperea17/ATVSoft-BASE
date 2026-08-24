@@ -12,7 +12,6 @@ function persistUserId(userId: number) {
   localStorage.setItem('auth_user_id', id)
   sessionStorage.setItem('auth_user_id', id)
   sessionStorage.setItem('user_id', id)
-  sessionStorage.setItem('evoluciona_user_id', id)
 }
 
 /** `user_id` entero del login FastAPI (string en el cliente), o null si no hay sesión. */
@@ -30,10 +29,10 @@ export function useAuthUser() {
 
       if (!uid && typeof window !== 'undefined') {
         const token =
-          sessionStorage.getItem('evoluciona_token') ||
           sessionStorage.getItem('access_token') ||
-          sessionStorage.getItem('token') ||
-          sessionStorage.getItem('auth_token')
+          sessionStorage.getItem('auth_token') ||
+          sessionStorage.getItem('evoluciona_token') ||
+          sessionStorage.getItem('token')
         if (token) {
           try {
             const res = await fetch(`${BACKEND_BASE}/auth/me`, {

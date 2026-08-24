@@ -172,6 +172,26 @@ class AvatarsServices:
             raise HTTPException(status_code=500, detail="Error al eliminar avatar.") from None
 
 
+def seed_default_avatars_for_user(user_id: int) -> None:
+    """Inserta los 7 avatares genéricos si el usuario aún no tiene catálogo.
+
+    Debe llamarse dentro de `db_session`.
+    """
+    uid = int(user_id)
+    if any(int(a.user_id) == uid for a in AvatarType.select()):
+        return
+    now = datetime.utcnow()
+    for i, (nombre, color) in enumerate(DEFAULT_AVATARS):
+        AvatarType(
+            user_id=uid,
+            nombre=nombre,
+            color=color,
+            activo=True,
+            sort_order=i,
+            created_at=now,
+        )
+
+
 def seed_default_avatars_for_existing_users() -> None:
     """Inserta avatares hardcodeados legacy para cada usuario que aún no tiene catálogo."""
     try:
@@ -186,18 +206,7 @@ def seed_default_avatars_for_existing_users() -> None:
             for row in list(OfferedProgram.select()):
                 user_ids.add(int(row.user_id))
 
-            now = datetime.utcnow()
             for uid in user_ids:
-                if [a for a in list(AvatarType.select()) if int(a.user_id) == uid]:
-                    continue
-                for i, (nombre, color) in enumerate(DEFAULT_AVATARS):
-                    AvatarType(
-                        user_id=uid,
-                        nombre=nombre,
-                        color=color,
-                        activo=True,
-                        sort_order=i,
-                        created_at=now,
-                    )
+                seed_default_avatars_for_user(uid)
     except Exception:
         return

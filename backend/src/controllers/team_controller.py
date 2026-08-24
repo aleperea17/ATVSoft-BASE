@@ -11,6 +11,7 @@ from starlette.responses import Response
 
 from src.db_query_utils import filter_date_range, rows_for_user
 from src.models import CloserReport, SeguimientoReport, SetterReport, TeamMember
+from src.team_member_match import backfill_lead_member_ids_in_session, unmatched_people_for_user
 from src.team_reports_pdf import build_team_reports_pdf, fecha_iso_a_dd_mm_yyyy
 
 router = APIRouter(prefix="/api/team", tags=["team"], redirect_slashes=False)
@@ -366,6 +367,16 @@ def list_members(
         }
 
 
+@router.get("/unmatched-people")
+def unmatched_people(user_id: str = Depends(require_user_id)) -> dict[str, Any]:
+    """Nombres de setter/closer en leads que no están cargados en el equipo."""
+    uid = _parse_uid(user_id)
+    with db_session:
+        people = unmatched_people_for_user(uid)
+        names = {str(p["nombre"]).strip() for p in people}
+        return {"total": len(names), "people": people}
+
+
 @router.post("/members")
 def create_member(body: CreateTeamMemberBody, user_id: str = Depends(require_user_id)) -> TeamMemberOut:
     uid = _parse_uid(user_id)
@@ -381,6 +392,7 @@ def create_member(body: CreateTeamMemberBody, user_id: str = Depends(require_use
     with db_session:
         m = TeamMember(user_id=uid, nombre=nombre, rol=rol, activo=True)
         m.flush()
+        backfill_lead_member_ids_in_session(uid)
         return TeamMemberOut(id=m.id, nombre=m.nombre, rol=m.rol, activo=m.activo)
 
 
@@ -433,6 +445,7 @@ def update_member(
             found.nombre = n
         if body.activo is not None:
             found.activo = body.activo
+        backfill_lead_member_ids_in_session(uid)
         return TeamMemberOut(id=found.id, nombre=found.nombre, rol=found.rol, activo=found.activo)
 
 

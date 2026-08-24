@@ -3,21 +3,20 @@
 from datetime import datetime
 from typing import Annotated
 
-from zoneinfo import ZoneInfo
-
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pony.orm import ObjectNotFound, db_session
 
 from src.db_query_utils import rows_for_user
 from src.models import ApiConnection, Lead as LeadEntity
 from src.schemas import BioLeadResponse, BioLeadStatusPatchRequest, BioLeadsListResponse, BioMetricsResponse, BioViaOptionsResponse
+from src.services.company_config_service import today_local
 
 router = APIRouter(prefix="/api/bio", tags=["bio"], redirect_slashes=False)
 
 VIA_OPTIONS_FIXED = ["Perfil", "Automático - ManyChat", "Referido", "Otro"]
 
-# Fallback si el usuario no configuró credentials["bio_keyword"] en ManyChat.
-BIO_PROFILE_KEYWORD_DEFAULT = "info"
+# Sin keyword configurada en ManyChat, no se asume ninguna (el cliente la define en Conexiones).
+BIO_PROFILE_KEYWORD_DEFAULT = ""
 
 
 def require_user_id(
@@ -51,11 +50,8 @@ def _anchor_dt(row: LeadEntity) -> datetime | None:
     return row.fecha_bot or row.created_at
 
 
-_AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
-
-
 def _today_calendar_ar() -> tuple[int, int, int]:
-    d = datetime.now(_AR_TZ).date()
+    d = today_local()
     return d.year, d.month, d.day
 
 
@@ -103,7 +99,7 @@ def _lead_keyword_tokens(raw: str | None) -> list[str]:
 
 
 def _bio_profile_keyword_for_user(uid: int) -> str:
-    """Keyword de bio del usuario (ApiConnection manychat); fallback 'info'."""
+    """Keyword de bio del usuario (ApiConnection manychat). Vacío si no está configurada."""
     with db_session:
         try:
             conn = ApiConnection.get(user_id=uid, platform="manychat")
@@ -123,6 +119,8 @@ def _is_bio_profile_lead(
     bio_keyword: str | None = None,
 ) -> bool:
     kw = (bio_keyword or _bio_profile_keyword_for_user(user_id)).lower()
+    if not kw:
+        return False
     return kw in _lead_keyword_tokens(row.keyword)
 
 

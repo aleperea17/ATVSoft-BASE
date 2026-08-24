@@ -6,6 +6,7 @@ import { logout } from '@/features/auth/services/auth-service'
 import { useState } from 'react'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { BrandLogo } from '@/shared/components/brand-logo'
+import { useCompanyConfig } from '@/shared/components/app-providers'
 
 type NavLeaf = { label: string; href: string }
 /** `children` = subítems (ej. Métricas reels bajo Reels). */
@@ -35,16 +36,6 @@ const navigation: NavGroup[] = [
 
 const dataGroups: NavGroup[] = [
   {
-    title: 'Trackeo de contenido', icon: '📊',
-    items: [
-      { label: 'Reels', href: '/reels', children: [{ label: 'Métricas', href: '/metrica-reels' }] },
-      { label: 'Historias', href: '/historias' },
-      { label: 'YouTube', href: '/youtube' },
-      { label: 'BIO', href: '/bio' },
-      { label: 'Lead por reel', href: '/keywords', children: [{ label: 'Métricas', href: '/metrica-keywords' }] },
-    ],
-  },
-  {
     title: 'Trackeo de ventas', icon: '💰',
     items: [
       { label: 'Leads', href: '/leads' },
@@ -68,6 +59,7 @@ const settingsGroup: NavGroup = {
   icon: '⚙',
   defaultOpen: true,
   items: [
+    { label: 'Empresa', href: '/ajustes/empresa' },
     { label: 'Listas maestras', href: '/listas' },
     { label: 'Programas', href: '/programas' },
     { label: 'Avatares', href: '/avatares' },
@@ -89,8 +81,34 @@ export function Sidebar({ className }: SidebarProps) {
   const router = useRouter()
   const pathname = usePathname()
   const { username, ready } = useAuthUser()
+  const { companyName, modules } = useCompanyConfig()
   const trimmed = username?.trim() || ''
   const displayName = !ready ? '…' : trimmed ? capitalizeFirstLetter(trimmed) : 'Usuario'
+  const brand = companyName.trim() || 'ATV'
+
+  const visibleDashboards = navigation.filter((group) => {
+    if (group.href === '/dashboard') return modules.moduleMarketingDashboard
+    return true
+  })
+
+  const contentItems: NavItem[] = [
+    ...(modules.moduleReels
+      ? [{ label: 'Reels', href: '/reels', children: [{ label: 'Métricas', href: '/metrica-reels' }] }]
+      : []),
+    ...(modules.moduleHistorias ? [{ label: 'Historias', href: '/historias' }] : []),
+    ...(modules.moduleYoutube ? [{ label: 'YouTube', href: '/youtube' }] : []),
+    ...(modules.moduleBio ? [{ label: 'BIO', href: '/bio' }] : []),
+    ...(modules.moduleKeywords
+      ? [{ label: 'Lead por reel', href: '/keywords', children: [{ label: 'Métricas', href: '/metrica-keywords' }] }]
+      : []),
+  ]
+
+  const visibleDataGroups: NavGroup[] = [
+    ...(contentItems.length
+      ? [{ title: 'Trackeo de contenido', icon: '📊', items: contentItems }]
+      : []),
+    ...dataGroups,
+  ]
 
   const onLogout = async () => {
     await logout()
@@ -103,7 +121,7 @@ export function Sidebar({ className }: SidebarProps) {
     >
       <div className="flex justify-center px-4 pt-4 pb-3">
         <BrandLogo
-          alt="ATV"
+          alt={brand}
           className="h-12 w-auto max-w-[72px] flex-shrink-0 object-contain opacity-95"
         />
       </div>
@@ -112,7 +130,7 @@ export function Sidebar({ className }: SidebarProps) {
       <nav className="flex-1 overflow-y-auto px-2 py-1">
         {/* Dashboard groups */}
         <div className="flex flex-col gap-1">
-          {navigation.map((group) => (
+          {visibleDashboards.map((group) => (
             <CollapsibleGroup key={group.title} group={group} pathname={pathname} />
           ))}
         </div>
@@ -122,7 +140,7 @@ export function Sidebar({ className }: SidebarProps) {
           Datos
         </div>
         <div className="flex flex-col gap-1">
-          {dataGroups.map((group) => (
+          {visibleDataGroups.map((group) => (
             <CollapsibleGroup key={group.title} group={group} pathname={pathname} showBadge />
           ))}
         </div>
@@ -142,7 +160,7 @@ export function Sidebar({ className }: SidebarProps) {
             >
               {displayName}
             </p>
-            <p className="mt-0.5 text-[10px] text-[var(--text3)]">© 2026 ATV</p>
+            <p className="mt-0.5 text-[10px] text-[var(--text3)]">© 2026 {brand}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <Link

@@ -5,6 +5,8 @@ import { Bar, Pie } from '@/shared/components/charts-lazy'
 import { apiFetch } from '@/lib/api'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { formatCash } from '@/shared/lib/format-utils'
+import { useCompanyConfig } from '@/shared/components/app-providers'
+import { calendarPartsInTimeZone, formatDateInTimeZone } from '@/shared/lib/tenant-time'
 
 type ReelRow = {
   id: string
@@ -31,10 +33,10 @@ type ReelMetricItem = {
   publishedAt: string | null
   keyword: string | null
   year: number | null
-  /** 1–12 en calendario Argentina (publicación) */
+  /** 1–12 en calendario del tenant (publicación) */
   month: number | null
   day: number | null
-  /** Semana dentro del mes (1 = días 1–7, …) según fecha AR */
+  /** Semana dentro del mes (1 = días 1–7, …) según fecha del tenant */
   weekOfMonth: number | null
   chats: number
   cash: number
@@ -48,7 +50,12 @@ type ReelMetricItem = {
   hasCta: boolean
 }
 
-const AR_TZ = 'America/Argentina/Buenos_Aires'
+function calendarInTimeZone(d: Date, timeZone: string): { y: number; m: number; d: number } | null {
+  if (Number.isNaN(d.getTime())) return null
+  const p = calendarPartsInTimeZone(d, timeZone)
+  if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) return null
+  return { y: p.year, m: p.month, d: p.day }
+}
 
 const MONTH_OPTIONS = [
   { value: 1, label: 'Enero' },
@@ -178,15 +185,6 @@ function ScrollablePieLegend({
   )
 }
 
-function calendarInArgentina(d: Date): { y: number; m: number; d: number } | null {
-  if (Number.isNaN(d.getTime())) return null
-  const y = Number(new Intl.DateTimeFormat('en', { timeZone: AR_TZ, year: 'numeric' }).format(d))
-  const m = Number(new Intl.DateTimeFormat('en', { timeZone: AR_TZ, month: 'numeric' }).format(d))
-  const day = Number(new Intl.DateTimeFormat('en', { timeZone: AR_TZ, day: 'numeric' }).format(d))
-  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(day)) return null
-  return { y, m, d: day }
-}
-
 function daysInMonth(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate()
 }
@@ -201,6 +199,7 @@ function weekDayRangeLabel(y: number, m: number, week: number): string {
 
 export function ReelsMetricsPanel() {
   const { ready, userId } = useAuthUser()
+  const { timezone } = useCompanyConfig()
   const [rows, setRows] = useState<ReelMetricItem[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedYear, setSelectedYear] = useState<string>('all')
@@ -235,7 +234,7 @@ export function ReelsMetricsPanel() {
           const likes = Number(r.metrics?.likes || 0)
           const shares = Number(r.metrics?.shares || 0)
           const cl = r.classification
-          const parts = r.published_at ? calendarInArgentina(new Date(r.published_at)) : null
+          const parts = r.published_at ? calendarInTimeZone(new Date(r.published_at), timezone) : null
           const weekOfMonth =
             parts && parts.d > 0 ? Math.floor((parts.d - 1) / 7) + 1 : null
           return {
@@ -244,7 +243,7 @@ export function ReelsMetricsPanel() {
             url: r.url || null,
             publishedAt: r.published_at || null,
             keyword: r.keyword || null,
-            year: parts?.y ?? (r.published_at ? yearInArgentina(new Date(r.published_at)) : null),
+            year: parts?.y ?? (r.published_at ? calendarInTimeZone(new Date(r.published_at), timezone)?.y ?? null : null),
             month: parts?.m ?? null,
             day: parts?.d ?? null,
             weekOfMonth,
@@ -272,7 +271,7 @@ export function ReelsMetricsPanel() {
     return () => {
       cancelled = true
     }
-  }, [ready, userId])
+  }, [ready, userId, timezone])
 
   const dateFiltersEnabled = selectedCtaScope === 'con_cta' || selectedCtaScope === 'sin_cta'
   const weekFilterEnabled = dateFiltersEnabled && selectedYear !== 'all' && selectedMonth !== 'all'
@@ -794,7 +793,9 @@ export function ReelsMetricsPanel() {
               <div>
                 <div className="text-[15px] font-semibold">{selectedReel.title}</div>
                 <div className="mt-1 text-[11px] text-[var(--text3)]">
-                  {formatDateDMY(selectedReel.publishedAt)}
+                  {selectedReel.publishedAt
+                    ? formatDateInTimeZone(selectedReel.publishedAt, timezone)
+                    : 'Sin fecha'}
                 </div>
               </div>
               <button
@@ -929,24 +930,3 @@ function KeywordCard({ value }: { value: string | null }) {
   )
 }
 
-function yearInArgentina(d: Date): number | null {
-  if (Number.isNaN(d.getTime())) return null
-  const y = new Intl.DateTimeFormat('en', {
-    timeZone: AR_TZ,
-    year: 'numeric',
-  }).format(d)
-  const n = Number(y)
-  return Number.isFinite(n) ? n : null
-}
-
-function formatDateDMY(value: string | null | undefined): string {
-  if (!value) return 'Sin fecha'
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return 'Sin fecha'
-  return new Intl.DateTimeFormat('es-AR', {
-    timeZone: AR_TZ,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(d)
-}

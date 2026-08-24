@@ -2,6 +2,27 @@
 
 from datetime import datetime
 
+# El sync de calendario puede nacer o quedarse en estos estados. Cualquier otro
+# (Cerrado, No show, Seguimiento, …) es trabajo del equipo y no se pisa.
+SYNC_OPEN_STATUSES = frozenset(("", "Agendado", "Pendiente"))
+
+
+def lead_status_is_open_for_sync(status: str | None) -> bool:
+    return (status or "").strip() in SYNC_OPEN_STATUSES
+
+
+def set_status_agendado_if_open(row: object) -> None:
+    current = getattr(row, "status", None)
+    if lead_status_is_open_for_sync(current if isinstance(current, str) else None):
+        setattr(row, "status", "Agendado")
+
+
+def fill_str_if_empty(current: str | None, incoming: str | None) -> str:
+    cur = (current or "").strip()
+    if cur:
+        return current or ""
+    return (incoming or "").strip()
+
 
 def compute_dias_para_agendar(
     primer_contacto: datetime | None,

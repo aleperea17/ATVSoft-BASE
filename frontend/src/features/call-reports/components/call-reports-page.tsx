@@ -1,6 +1,7 @@
 'use client'
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { apiFetch, formatApiDetail } from '@/lib/api'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { useToast } from '@/shared/components/toast'
 import {
@@ -12,7 +13,6 @@ import type { CallReport } from '../types'
 import { CallReportsTable } from './CallReportsTable'
 
 const POLL_MS = 5000
-const VIEW_PASSWORD = 'paulalorena'
 const UNLOCK_KEY = 'atv-reporte-calls-unlocked'
 
 function hasPending(items: CallReport[]): boolean {
@@ -22,19 +22,38 @@ function hasPending(items: CallReport[]): boolean {
 function CallReportsPasswordGate({ onUnlock }: { onUnlock: () => void }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
 
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (password.trim() !== VIEW_PASSWORD) {
-      setError('Contraseña incorrecta.')
-      return
-    }
+    setError('')
+    setPending(true)
     try {
-      sessionStorage.setItem(UNLOCK_KEY, '1')
+      const res = await apiFetch('/company-config/unlock-calls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: password.trim() }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { error?: string; detail?: unknown }
+      if (!res.ok) {
+        setError(
+          typeof data.error === 'string'
+            ? data.error
+            : formatApiDetail(data.detail, 'Contraseña incorrecta.'),
+        )
+        return
+      }
+      try {
+        sessionStorage.setItem(UNLOCK_KEY, '1')
+      } catch {
+        /* ignore */
+      }
+      onUnlock()
     } catch {
-      /* ignore */
+      setError('No se pudo verificar la contraseña.')
+    } finally {
+      setPending(false)
     }
-    onUnlock()
   }
 
   return (
@@ -63,14 +82,16 @@ function CallReportsPasswordGate({ onUnlock }: { onUnlock: () => void }) {
             className="w-full rounded-lg border border-[var(--border2)] bg-[var(--bg3)] px-4 py-3 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text3)]"
             placeholder="••••••••"
             autoFocus
+            disabled={pending}
           />
         </div>
         {error ? <p className="text-[12px] text-[var(--red)]">{error}</p> : null}
         <button
           type="submit"
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg2)] px-4 py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--bg3)]"
+          disabled={pending}
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg2)] px-4 py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--bg3)] disabled:opacity-50"
         >
-          Entrar
+          {pending ? 'Verificando…' : 'Entrar'}
         </button>
       </form>
     </div>
@@ -89,13 +110,44 @@ export function CallReportsPage() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
-    try {
-      setUnlocked(sessionStorage.getItem(UNLOCK_KEY) === '1')
-    } catch {
-      setUnlocked(false)
+    if (!ready) return
+    let cancelled = false
+    const check = async () => {
+      try {
+        if (sessionStorage.getItem(UNLOCK_KEY) === '1') {
+          if (!cancelled) {
+            setUnlocked(true)
+            setUnlockChecked(true)
+          }
+          return
+        }
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (userId) {
+          const res = await apiFetch('/company-config')
+          const data = (await res.json().catch(() => ({}))) as { call_reports_gate?: boolean }
+          if (!cancelled && res.ok && data.call_reports_gate === false) {
+            setUnlocked(true)
+          }
+        } else {
+          const res = await fetch('/api/call-reports/unlock')
+          const data = (await res.json().catch(() => ({}))) as { gateEnabled?: boolean }
+          if (!cancelled && data.gateEnabled === false) {
+            setUnlocked(true)
+          }
+        }
+      } catch {
+        /* si no se puede consultar, el gate queda activo */
+      }
+      if (!cancelled) setUnlockChecked(true)
     }
-    setUnlockChecked(true)
-  }, [])
+    void check()
+    return () => {
+      cancelled = true
+    }
+  }, [ready, userId])
 
   const fetchReports = useCallback(async (silent = false) => {
     if (!ready || !userId || !unlocked) {

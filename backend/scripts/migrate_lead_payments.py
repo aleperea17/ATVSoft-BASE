@@ -11,7 +11,7 @@ Seguimiento: fecha <= hoy → cobro (sin duplicar si ya está en lead.pago);
 fecha > hoy → lead.proximo_vencimiento. Un segundo --apply no pisa
 precio_contrato ni proximo_vencimiento ya cargados.
 
-user_id por defecto: 1 (lorena).
+user_id por defecto: 1 (primer AuthUser).
 """
 
 from __future__ import annotations
@@ -35,13 +35,13 @@ from src.db import init_db
 from src.db_query_utils import rows_for_user
 from src.lead_display_utils import lead_display_nombre
 from src.models import Lead, LeadPayment, TeamMember
+from src.services.company_config_service import get_timezone_name, today_local
 from src.services.payment_service import (
     FALLBACK_MEMBER_NAME,
     recalc_lead_money,
     sum_payments_for_lead,
-    TENANT_TZ_NAME,
-    today_local,
 )
+from src.team_member_match import resolve_member_id
 from src.services.programs_services import build_program_norm_price_map
 
 DEFAULT_USER_ID = 1
@@ -120,13 +120,10 @@ def _ensure_fallback_member(uid: int, *, apply: bool) -> tuple[int | None, bool]
 
 
 def _closer_member_id(lead: Lead, members: list[TeamMember]) -> int | None:
-    closer = _norm_name(lead.closer or "")
-    if not closer:
-        return None
-    for m in members:
-        if _norm_name(m.nombre) == closer:
-            return int(m.id)
-    return None
+    stored = getattr(lead, "closer_member_id", None)
+    if stored:
+        return int(stored)
+    return resolve_member_id(lead.closer, members, preferred_rol="closer")
 
 
 def _fecha_iso(value) -> date | None:
@@ -356,7 +353,7 @@ def run(*, uid: int, apply: bool) -> int:
             print("  OK: la proyección conserva pagado y adeudado actuales.")
 
         print()
-        print(f"Seguimiento histórico (hoy={today.isoformat()}, zona {TENANT_TZ_NAME}):")
+        print(f"Seguimiento histórico (hoy={today.isoformat()}, zona {get_timezone_name()}):")
         print(f"  match exacto: {len(matched)}  sin vincular: {len(unmatched)}")
         print(f"  cobros extra a crear: {len(seg_cobros)}  (esperado 0 si ya están en lead.pago)")
         print(f"  vencimientos a escribir: {len(seg_venc)}  (esperado 1: Carlos Zambrano → 2026-09-08)")

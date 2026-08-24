@@ -10,8 +10,14 @@ from pony.orm import ObjectNotFound, db_session
 
 from src.db import db
 from src.db_query_utils import rows_for_user
-from src.lead_display_utils import compute_dias_para_agendar
+from src.lead_display_utils import (
+    compute_dias_para_agendar,
+    fill_str_if_empty,
+    lead_status_is_open_for_sync,
+    set_status_agendado_if_open,
+)
 from src.models import ApiConnection, Lead, ReelContent
+from src.team_member_match import apply_external_role_name, members_for_user
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"], redirect_slashes=False)
 
@@ -353,7 +359,7 @@ def _find_calendly_answer(questions: list[dict], *keywords: str) -> str:
 
 
 def _extract_calendly_form_fields(flat: dict, inner: dict | None = None) -> dict[str, str]:
-    """Mapea Q&A del formulario Trading Exponencial → campos Lead."""
+    """Mapea Q&A genéricos del formulario de Calendly → campos Lead."""
     qa = _calendly_questions(flat, inner)
     phone = (
         _find_calendly_answer(qa, "número de teléfono", "numero de telefono", "teléfono", "telefono", "phone")
@@ -364,12 +370,12 @@ def _extract_calendly_form_fields(flat: dict, inner: dict | None = None) -> dict
         "situacion_actual": _find_calendly_answer(qa, "situación actual", "situacion actual"),
         "objetivo": _find_calendly_answer(
             qa,
+            "objetivo",
+            "disponibilidad",
             "mínimo una hora",
             "minimo una hora",
             "hora al día",
             "hora al dia",
-            "invertirle a la mentoría",
-            "invertirle a la mentoria",
         ),
         "reto_actual": _find_calendly_answer(qa, "mayor reto", "reto actualmente"),
         "ingresos_rango": _find_calendly_answer(
@@ -378,29 +384,31 @@ def _extract_calendly_form_fields(flat: dict, inner: dict | None = None) -> dict
             "con cuanto dinero",
             "cuánto dinero cuentas",
             "cuanto dinero cuentas",
-            "inversión tanto de tiempo",
-            "inversion tanto de tiempo",
+            "ingresos",
+            "facturación",
+            "facturacion",
         ),
-        "compromiso": _find_calendly_answer(qa, "comprometidas", "realmente comprometidas"),
+        "compromiso": _find_calendly_answer(qa, "comprometidas", "realmente comprometidas", "compromiso"),
     }
 
 
 def _apply_calendly_form_fields(row: Lead, fields: dict[str, str]) -> None:
+    """Completa huecos del CRM; no pisa valores que el equipo ya cargó."""
     phone = (fields.get("phone") or "").strip()
     if phone:
-        row.telefono = phone
+        row.telefono = fill_str_if_empty(row.telefono, phone)
     situacion = (fields.get("situacion_actual") or "").strip()
     if situacion:
-        row.situacion_actual = situacion
+        row.situacion_actual = fill_str_if_empty(row.situacion_actual, situacion)
     objetivo = (fields.get("objetivo") or "").strip()
     if objetivo:
-        row.objetivo = objetivo
+        row.objetivo = fill_str_if_empty(row.objetivo, objetivo)
     reto = (fields.get("reto_actual") or "").strip()
     if reto:
-        row.reto_actual = reto
+        row.reto_actual = fill_str_if_empty(row.reto_actual, reto)
     ingresos = (fields.get("ingresos_rango") or "").strip()
     if ingresos:
-        row.ingresos_rango = ingresos
+        row.ingresos_rango = fill_str_if_empty(row.ingresos_rango, ingresos)
     compromiso = (fields.get("compromiso") or "").strip()
     if compromiso:
         # Sin columna dedicada aún: se anexa a notas si no está.
@@ -493,21 +501,36 @@ async def calendly_webhook(request: Request) -> dict[str, str]:
     start_raw_label = str(start_raw) if start_raw is not None else ""
     form_completed_at = _calendly_webhook_received_at(flat, inner_payload)
     form_fields = _extract_calendly_form_fields(flat, inner_payload)
+    scheduled_event = flat.get("scheduled_event") if isinstance(flat.get("scheduled_event"), dict) else {}
+    closer_name = ""
+    memberships = scheduled_event.get("event_memberships") if isinstance(scheduled_event, dict) else None
+    if isinstance(memberships, list):
+        for member in memberships:
+            if not isinstance(member, dict):
+                continue
+            closer_name = str(member.get("user_name") or "").strip()
+            if closer_name:
+                break
 
     with db_session:
         row = _find_lead_for_calendly(user_id, display_name)
         if row is not None:
-            row.agendo = form_completed_at
-            if start_dt is not None:
-                row.call = start_dt
-            row.agendo_en = "Chat"
             if display_name:
-                row.nombre = display_name
+                row.nombre = fill_str_if_empty(row.nombre, display_name)
             if email:
-                row.email = email
+                row.email = fill_str_if_empty(row.email, email)
                 row.notas = _merge_calendly_email_notas(row.notas, email)
-            _apply_calendly_form_fields(row, form_fields)
-            row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+            if lead_status_is_open_for_sync(row.status):
+                if form_completed_at is not None and row.agendo is None:
+                    row.agendo = form_completed_at
+                if start_dt is not None:
+                    row.call = start_dt
+                if not (row.agendo_en or "").strip():
+                    row.agendo_en = "Chat"
+                set_status_agendado_if_open(row)
+                _apply_calendly_form_fields(row, form_fields)
+                row.dias_para_agendar = compute_dias_para_agendar(row.primer_contacto, row.agendo)
+            apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
         else:
             notas_parts = []
             if email:
@@ -521,9 +544,11 @@ async def calendly_webhook(request: Request) -> dict[str, str]:
                 agendo=form_completed_at,
                 call=start_dt,
                 agendo_en="Chat",
+                status="Agendado",
                 notas="\n".join(notas_parts),
             )
             _apply_calendly_form_fields(row, form_fields)
+            apply_external_role_name(row, members_for_user(user_id), role="closer", name=closer_name)
 
     return {"status": "ok"}
 

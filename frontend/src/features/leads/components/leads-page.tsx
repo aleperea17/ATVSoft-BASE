@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { Modal } from '@/shared/components/modal'
 import { useToast } from '@/shared/components/toast'
@@ -218,6 +218,7 @@ function originSelectOptions(lead: Lead): string[] {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 export function LeadsPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { modules } = useCompanyConfig()
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
 
@@ -228,6 +229,8 @@ export function LeadsPage() {
 
   const [setterNames, setSetterNames] = useState<string[]>([])
   const [closerNames, setCloserNames] = useState<string[]>([])
+  const [setterIdByName, setSetterIdByName] = useState<Map<string, number>>(() => new Map())
+  const [closerIdByName, setCloserIdByName] = useState<Map<string, number>>(() => new Map())
   const [offeredPrograms, setOfferedPrograms] = useState<{ id: number; name: string; price_usd: number }[]>([])
   const [avatarTypes, setAvatarTypes] = useState<{ id: number; nombre: string; color: string; activo: boolean }[]>([])
 
@@ -313,21 +316,34 @@ export function LeadsPage() {
     if (!ready || !userId) {
       setSetterNames([])
       setCloserNames([])
+      setSetterIdByName(new Map())
+      setCloserIdByName(new Map())
       return
     }
     try {
-      const res = await apiFetch('/team/members')
+      const res = await apiFetch('/team/members?incluir_inactivos=true')
       const data = (await res.json().catch(() => ({}))) as {
-        setters?: { nombre: string; activo?: boolean }[]
-        closers?: { nombre: string; activo?: boolean }[]
+        setters?: { id?: number; nombre: string; activo?: boolean }[]
+        closers?: { id?: number; nombre: string; activo?: boolean }[]
       }
       if (!res.ok) {
         setSetterNames([])
         setCloserNames([])
+        setSetterIdByName(new Map())
+        setCloserIdByName(new Map())
         return
       }
       const active = (m: { nombre: string; activo?: boolean }) =>
         m.activo !== false && String(m.nombre || '').trim()
+      const toMap = (rows: { id?: number; nombre: string; activo?: boolean }[]) => {
+        const map = new Map<string, number>()
+        for (const m of rows) {
+          const n = String(m.nombre || '').trim()
+          if (!n || !m.id) continue
+          map.set(n, m.id)
+        }
+        return map
+      }
       const sn = [...new Set((data.setters ?? []).filter(active).map((m) => m.nombre.trim()))].sort(
         (a, b) => a.localeCompare(b, 'es'),
       )
@@ -336,9 +352,13 @@ export function LeadsPage() {
       )
       setSetterNames(sn)
       setCloserNames(cn)
+      setSetterIdByName(toMap(data.setters ?? []))
+      setCloserIdByName(toMap(data.closers ?? []))
     } catch {
       setSetterNames([])
       setCloserNames([])
+      setSetterIdByName(new Map())
+      setCloserIdByName(new Map())
     }
   }, [ready, userId])
 
@@ -521,12 +541,16 @@ export function LeadsPage() {
         }
       }
 
-      await Promise.all([loadAllReels(), loadStories(), loadAllYoutube()])
+      await Promise.all([
+        modules.moduleReels ? loadAllReels() : Promise.resolve(),
+        modules.moduleHistorias ? loadStories() : Promise.resolve(),
+        modules.moduleYoutube ? loadAllYoutube() : Promise.resolve(),
+      ])
       setAgendaLookups({ reels, sequences, youtube })
     } catch {
       /* noop */
     }
-  }, [ready, userId])
+  }, [ready, userId, modules.moduleReels, modules.moduleHistorias, modules.moduleYoutube])
 
   useEffect(() => {
     void loadAgendaLookups()
@@ -611,16 +635,28 @@ export function LeadsPage() {
   const handleInlineUpdate = useCallback(
     async (id: string, field: string, value: string | number | null) => {
       if (!ready || !userId) return
-      const payload: Record<string, unknown> =
-        field === 'origin'
-          ? { origen: value === null || value === '' ? 'Setter' : String(value) }
-          : field === 'agendo_en'
-              ? { agendo_en: value === null || value === '' ? 'Chat' : String(value) }
-              : field === 'entry_channel'
-                ? { via: value === null || value === '' ? '' : String(value) }
-                : field === 'agenda_point'
-                  ? { punto_agenda: value === null || value === '' ? '' : String(value) }
-                  : { [field]: value }
+      let payload: Record<string, unknown>
+      if (field === 'origin') {
+        payload = { origen: value === null || value === '' ? 'Setter' : String(value) }
+      } else if (field === 'agendo_en') {
+        payload = { agendo_en: value === null || value === '' ? 'Chat' : String(value) }
+      } else if (field === 'entry_channel') {
+        payload = { via: value === null || value === '' ? '' : String(value) }
+      } else if (field === 'agenda_point') {
+        payload = { punto_agenda: value === null || value === '' ? '' : String(value) }
+      } else if (field === 'setter' || field === 'closer') {
+        const name = value == null || value === '' ? '' : String(value).trim()
+        const map = field === 'setter' ? setterIdByName : closerIdByName
+        const idKey = field === 'setter' ? 'setter_member_id' : 'closer_member_id'
+        if (!name) {
+          payload = { [field]: null, [idKey]: null }
+        } else {
+          const mapped = map.get(name)
+          payload = mapped != null ? { [field]: name, [idKey]: mapped } : { [field]: name }
+        }
+      } else {
+        payload = { [field]: value }
+      }
       try {
         const res = await apiFetch(`/leads/${encodeURIComponent(id)}`, {
           method: 'PATCH',
@@ -646,7 +682,7 @@ export function LeadsPage() {
         setEditingCell(null)
       }
     },
-    [ready, userId, toast, fetchLeads],
+    [ready, userId, toast, fetchLeads, setterIdByName, closerIdByName],
   )
 
   const handleAddRow = useCallback(() => {
@@ -960,6 +996,12 @@ export function LeadsPage() {
           </div>
         </div>
       )}
+
+      {!loading && !syncing && leads.length === 0 ? (
+        <p className="mb-3 text-[13px] text-[var(--text3)]">
+          Todavía no hay leads. Cargá el primero con «+ Nuevo lead» o sincronizá Calendly / GHL.
+        </p>
+      ) : null}
 
       {/* ━━ TABLE ━━ */}
       {loading && !syncing ? (

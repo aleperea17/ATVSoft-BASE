@@ -4,8 +4,6 @@ bootstrap_environment()
 
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -35,6 +33,7 @@ from src.controllers.webhook_controller import router as webhook_router
 from src.controllers.calendly_controller import router as calendly_router
 from src.controllers.ghl_controller import router as ghl_router
 from src.controllers.cobranzas_controller import router as cobranzas_router
+from src.controllers.company_config_controller import router as company_config_router
 from src.db import db, init_db
 from src.models import ApiConnection
 from src.services.reels_services import ReelsServices
@@ -54,8 +53,8 @@ from src.services.sync_settings_service import (
     get_stories_interval_minutes,
 )
 from src.services.stories_service import StoriesService
+from src.services.company_config_service import get_tenant_tz
 
-AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 scheduler = AsyncIOScheduler()
 
 
@@ -137,15 +136,16 @@ async def lifespan(_: FastAPI):
         init_db()
         print(f"[media] Directorio: {media_dir}")
         # No ejecutar sync al arrancar: evita picos de red/CPU justo al levantar el servidor.
+        tenant_tz = get_tenant_tz()
         scheduler.add_job(
             auto_sync_stories,
-            trigger=IntervalTrigger(minutes=DEFAULT_STORIES_INTERVAL_MINUTES, timezone=AR_TZ),
+            trigger=IntervalTrigger(minutes=DEFAULT_STORIES_INTERVAL_MINUTES, timezone=tenant_tz),
             id=STORIES_JOB_ID,
             replace_existing=True,
         )
         scheduler.add_job(
             auto_refresh_reels_metrics,
-            trigger=IntervalTrigger(minutes=DEFAULT_REELS_INTERVAL_MINUTES, timezone=AR_TZ),
+            trigger=IntervalTrigger(minutes=DEFAULT_REELS_INTERVAL_MINUTES, timezone=tenant_tz),
             id=REELS_JOB_ID,
             replace_existing=True,
         )
@@ -153,7 +153,7 @@ async def lifespan(_: FastAPI):
             auto_sync_calendly,
             trigger=IntervalTrigger(
                 minutes=DEFAULT_CALENDLY_INTERVAL_MINUTES,
-                timezone=AR_TZ,
+                timezone=tenant_tz,
             ),
             id=CALENDLY_JOB_ID,
             replace_existing=True,
@@ -179,7 +179,7 @@ async def lifespan(_: FastAPI):
         scheduler.shutdown()
 
 
-app = FastAPI(title="ATVMkt Backend", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="ATV Soft", version="0.1.0", lifespan=lifespan)
 # Ruta absoluta desde la ubicación de main.py
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 media_dir = os.path.join(BASE_DIR, "media")
@@ -216,3 +216,4 @@ app.include_router(calendly_router)
 app.include_router(ghl_router)
 app.include_router(webhook_router)
 app.include_router(cobranzas_router)
+app.include_router(company_config_router)

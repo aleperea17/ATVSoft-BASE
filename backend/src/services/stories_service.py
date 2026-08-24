@@ -7,7 +7,6 @@ import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import certifi
 import httpx
@@ -22,8 +21,8 @@ from src.services.lead_stats_utils import AgendaStats, agenda_stats_for, load_us
 from src.services.sync_settings_service import get_stories_interval_minutes
 from src.services.sync_scheduler_service import stories_next_sync_projection
 from src.story_sync_scheduler_ref import next_auto_sync_stories_run_time
+from src.services.company_config_service import get_tenant_tz
 
-AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 _sync_lock = asyncio.Lock()
 
 
@@ -729,7 +728,7 @@ class StoriesService:
         slide.profile_visits = (
             metrics.get("profile_visits") if metrics.get("profile_visits") is not None else slide.profile_visits
         )
-        slide.synced_at = datetime.now(AR_TZ)
+        slide.synced_at = datetime.now(get_tenant_tz())
 
     @db_session
     def _create_slide(
@@ -752,7 +751,7 @@ class StoriesService:
             replies=metrics.get("replies") if metrics.get("replies") is not None else None,
             navigation=metrics.get("navigation") if metrics.get("navigation") is not None else None,
             profile_visits=metrics.get("profile_visits") if metrics.get("profile_visits") is not None else None,
-            synced_at=datetime.now(AR_TZ),
+            synced_at=datetime.now(get_tenant_tz()),
         )
 
     @db_session
@@ -768,13 +767,13 @@ class StoriesService:
         slide.profile_visits = (
             metrics.get("profile_visits") if metrics.get("profile_visits") is not None else slide.profile_visits
         )
-        slide.synced_at = datetime.now(AR_TZ)
+        slide.synced_at = datetime.now(get_tenant_tz())
 
     @db_session
     def _touch_last_sync(self, user_id: str) -> None:
         conn = ApiConnection.get(user_id=int(user_id), platform="instagram")
         if conn is not None:
-            conn.last_sync_at = datetime.now(AR_TZ)
+            conn.last_sync_at = datetime.now(get_tenant_tz())
 
     @db_session
     def get_sync_status(self, user_id: str) -> dict[str, str | None]:
@@ -787,9 +786,9 @@ class StoriesService:
             next_sync = sched_next
         elif last is not None:
             if last.tzinfo is None:
-                last = last.replace(tzinfo=AR_TZ)
+                last = last.replace(tzinfo=get_tenant_tz())
             else:
-                last = last.astimezone(AR_TZ)
+                last = last.astimezone(get_tenant_tz())
             next_sync = last + timedelta(minutes=get_stories_interval_minutes())
         else:
             next_sync = stories_next_sync_projection()
@@ -922,7 +921,7 @@ class StoriesService:
                 if metrics.get("profile_visits") is not None
                 else slide.profile_visits
             )
-            slide.synced_at = datetime.now(AR_TZ)
+            slide.synced_at = datetime.now(get_tenant_tz())
             refreshed += 1
             print(f"[sync] métricas refrescadas slide {slide.id} story {mid}: {metrics}", flush=True)
         return refreshed
@@ -939,7 +938,7 @@ class StoriesService:
                 stories_payload = _http_json_instagram(stories_url, headers=headers)
                 stories = stories_payload.get("data")
                 story_rows = stories if isinstance(stories, list) else []
-                tz = AR_TZ
+                tz = get_tenant_tz()
                 grouped: dict[date, list[dict[str, Any]]] = {}
 
                 for raw in story_rows:

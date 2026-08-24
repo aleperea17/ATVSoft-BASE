@@ -11,6 +11,12 @@ class HealthResponse(BaseModel):
 class AuthRegisterRequest(BaseModel):
     username: str
     password: str
+    admin_key: str | None = None
+
+
+class AuthSetupStatusResponse(BaseModel):
+    needs_setup: bool
+    extra_signup_allowed: bool
 
 
 class AuthLoginRequest(BaseModel):
@@ -465,7 +471,7 @@ class LeadOut(BaseModel):
     )
     program_price_usd: float | None = Field(
         default=None,
-        description="Precio en euros del catálogo (OfferedProgram) si coincide `programa_ofrecido` en BD.",
+        description="Precio en USD del catálogo (OfferedProgram) si coincide `programa_ofrecido` en BD.",
     )
     revenue: float = 0
     payment: float = 0
@@ -474,6 +480,8 @@ class LeadOut(BaseModel):
     contrato_pendiente: bool = False
     closer: str | None = None
     setter: str | None = None
+    setter_member_id: int | None = None
+    closer_member_id: int | None = None
     notes: str | None = None
     date: str
     month: str | None = None
@@ -563,6 +571,8 @@ class LeadPatchRequest(BaseModel):
     ingresos_rango: str | None = None
     setter: str | None = None
     closer: str | None = None
+    setter_member_id: int | None = None
+    closer_member_id: int | None = None
 
 
 class LeadCreateRequest(BaseModel):

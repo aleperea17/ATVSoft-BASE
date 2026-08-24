@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useMonthContext } from '@/shared/components/app-providers'
+import { useMonthContext, useCompanyConfig } from '@/shared/components/app-providers'
 import { MonthSelector } from '@/shared/components/month-selector'
 import { useToast } from '@/shared/components/toast'
 import { useAuthUser } from '@/shared/hooks/use-auth-user'
 import { formatCash, formatCashDecimal } from '@/shared/lib/format-utils'
+import { formatDateInTimeZone } from '@/shared/lib/tenant-time'
 
 type BioLead = {
   id: string
@@ -59,15 +60,12 @@ type BioViaOptionsResponse = {
   options?: string[]
 }
 
-const AR_TZ = 'America/Argentina/Buenos_Aires'
-
-/** Fecha agendó: dd/mm/año en Argentina; si no es parseable, se muestra el texto tal cual. */
 function formatCashPorChat(n: number): string {
   if (n === 0) return formatCash(0)
   return formatCashDecimal(n)
 }
 
-function formatFechaAgendoDisplay(raw: string | null | undefined): string {
+function formatFechaAgendoDisplay(raw: string | null | undefined, timeZone: string): string {
   if (!raw?.trim()) return '—'
   const s = raw.trim()
   const isoYmd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
@@ -77,16 +75,12 @@ function formatFechaAgendoDisplay(raw: string | null | undefined): string {
   }
   const t = Date.parse(s)
   if (Number.isNaN(t)) return s
-  return new Date(t).toLocaleDateString('es-AR', {
-    timeZone: AR_TZ,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  })
+  return formatDateInTimeZone(new Date(t), timeZone)
 }
 
 export default function BioPage() {
   const { month, options, setMonth } = useMonthContext()
+  const { timezone } = useCompanyConfig()
   const { toast } = useToast()
   const { ready, userId } = useAuthUser()
 
@@ -360,7 +354,13 @@ export default function BioPage() {
                 </div>
                 <div className="text-[12px] text-[var(--text3)]">
                   <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text3)] lg:hidden">Fecha</span>
-                  {lead.subscribed_at ? new Date(lead.subscribed_at).toLocaleDateString('es-AR', { timeZone: AR_TZ, day: '2-digit', month: '2-digit' }) : '—'}
+                  {lead.subscribed_at
+                    ? new Date(lead.subscribed_at).toLocaleDateString('es-AR', {
+                        timeZone: timezone,
+                        day: '2-digit',
+                        month: '2-digit',
+                      })
+                    : '—'}
                 </div>
                 <button
                   type="button"
@@ -378,7 +378,7 @@ export default function BioPage() {
                       <div><span className="text-[var(--text3)]">Nombre:</span> {lead.nombre || '—'}</div>
                       <div><span className="text-[var(--text3)]">Vía:</span> {lead.via || '—'}</div>
                       <div><span className="text-[var(--text3)]">Instagram:</span> {lead.handle}</div>
-                      <div><span className="text-[var(--text3)]">Entró al bot:</span> {lead.subscribed_at ? new Date(lead.subscribed_at).toLocaleString('es-AR', { timeZone: AR_TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—'}</div>
+                      <div><span className="text-[var(--text3)]">Entró al bot:</span> {lead.subscribed_at ? new Date(lead.subscribed_at).toLocaleString('es-AR', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—'}</div>
                       <div><span className="text-[var(--text3)]">Keyword:</span> {lead.keyword || '—'}</div>
                       <div><span className="text-[var(--text3)]">Cash por lead:</span> {formatCash(Number(lead.pago || 0))}</div>
                     </div>
@@ -394,7 +394,7 @@ export default function BioPage() {
                         <div><span className="text-[var(--text3)]">Respondió auto:</span> {lead.respondio_auto === true ? 'Sí' : 'No'}</div>
                         <div><span className="text-[var(--text3)]">Programa:</span> {lead.programa || '—'}</div>
                         <div><span className="text-[var(--text3)]">Pagó:</span> {formatCash(Number(lead.pago || 0))}</div>
-                        <div><span className="text-[var(--text3)]">Fecha agendó:</span> {formatFechaAgendoDisplay(lead.fecha_agendo)}</div>
+                        <div><span className="text-[var(--text3)]">Fecha agendó:</span> {formatFechaAgendoDisplay(lead.fecha_agendo, timezone)}</div>
                         <div><span className="text-[var(--text3)]">Dolores:</span> {lead.dolores || '—'}</div>
                         <div><span className="text-[var(--text3)]">Razón compra:</span> {lead.razon_compra || '—'}</div>
                         <div><span className="text-[var(--text3)]">Notas:</span> {lead.notas || '—'}</div>

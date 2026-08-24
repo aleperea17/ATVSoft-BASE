@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import calendar
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from pony.orm import db_session, flush
 
@@ -22,6 +21,7 @@ from src.models import (
     AvatarType,
     CloserReport,
     Lead,
+    LeadPayment,
     MasterList,
     OfferedProgram,
     ReelContent,
@@ -32,13 +32,14 @@ from src.models import (
     TeamMember,
     YoutubeContent,
 )
+from src.services.company_config_service import get_tenant_tz
+from src.services.payment_service import recalc_lead_money
 from src.setup_env import bootstrap_environment
 
 SEED_TAG = "[seed_demo]"
 SEED_IG_PREFIX = "seed_demo_"
 SEED_REEL_IG_PREFIX = "seed_demo_reel_"
 SEED_YT_PREFIX = "seed_demo_yt_"
-AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 
 def _utc_now() -> datetime:
@@ -46,8 +47,8 @@ def _utc_now() -> datetime:
 
 
 def _month_anchor() -> tuple[int, int, date, datetime]:
-    """Mes operativo actual (Argentina) + primer día y datetime base."""
-    now_ar = datetime.now(AR_TZ)
+    """Mes operativo actual (zona del tenant) + primer día y datetime base."""
+    now_ar = datetime.now(get_tenant_tz())
     y, m = now_ar.year, now_ar.month
     anchor = now_ar.date()
     base_dt = datetime(y, m, anchor.day, 12, 0, 0)
@@ -172,15 +173,6 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
         flush()
         setter_id = int(setter.id)
         closer_id = int(closer.id)
-
-        # ── Programas / avatares / listas ──
-        programs = [
-            ("Boost", 800.0),
-            ("Mentoría", 1200.0),
-            ("Elite", 2000.0),
-        ]
-        for i, (name, price) in enumerate(programs):
-            OfferedProgram(user_id=uid, name=f"{name} {SEED_TAG}", price_usd=price, sort_order=i)
 
         AvatarType(user_id=uid, nombre=f"Emprendedor {SEED_TAG}", color="#3B82F6", activo=True, sort_order=0)
         AvatarType(user_id=uid, nombre=f"Fitness {SEED_TAG}", color="#22C55E", activo=True, sort_order=1)
@@ -363,10 +355,11 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             yt_rows.append(row)
         flush()
 
-        # ── Leads (mes actual, varios orígenes) ──
-        prog_boost = f"Boost {SEED_TAG}"
-        prog_ment = f"Mentoría {SEED_TAG}"
-        prog_elite = f"Elite {SEED_TAG}"
+        # ── Leads (mes actual, varios orígenes). Catálogo de programas vacío a propósito. ──
+        prog_a = f"Programa A {SEED_TAG}"
+        prog_b = f"Programa B {SEED_TAG}"
+        prog_c = f"Programa C {SEED_TAG}"
+        pending_payments: list[tuple[Lead, float]] = []
 
         def _lead(
             *,
@@ -386,7 +379,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             setter: str = "",
             closer: str = "",
             content_url: str = "",
-        ) -> None:
+        ) -> Lead:
             bot_day = _day_in_month(y, m, day_offset)
             bot_at = datetime(bot_day.year, bot_day.month, bot_day.day, 10, 0, 0)
 
@@ -396,7 +389,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
 
             agendo_dt = _at(agendo_day, 14) if agendo_day is not None else None
             call_dt = _at(call_day, 16) if call_day is not None else None
-            Lead(
+            row = Lead(
                 user_id=uid,
                 nombre=nombre,
                 ig=ig,
@@ -413,16 +406,20 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
                 agendo=agendo_dt,
                 agendo_en="Chat" if agendo_dt else "",
                 call=call_dt,
-                pago=pago,
                 ingresos_lead=ingresos or pago,
                 programa_ofrecido=programa,
                 setter=setter or f"Maria Setter {SEED_TAG}",
+                setter_member_id=setter_id,
                 closer=closer or (f"Carlos Closer {SEED_TAG}" if status == "Cerrado" else ""),
+                closer_member_id=closer_id if status == "Cerrado" else None,
                 content_url=content_url,
                 manychat_contact_id=f"{SEED_IG_PREFIX}{ig}",
                 notas=SEED_TAG,
                 dolores_setting=f"Falta de tiempo {SEED_TAG}",
             )
+            if pago > 0:
+                pending_payments.append((row, pago))
+            return row
 
         reel1, reel2, reel3 = reel_rows
         story1, story2 = story_rows[0], story_rows[1]
@@ -441,7 +438,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             call_day=4,
             pago=800.0,
             ingresos=800.0,
-            programa=prog_boost,
+            programa=prog_a,
             content_url=f"https://instagram.com/reel/{reel1.instagram_id}",
         )
         _lead(
@@ -481,7 +478,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             call_day=5,
             pago=1200.0,
             ingresos=1200.0,
-            programa=prog_ment,
+            programa=prog_b,
         )
         _lead(
             ig=f"{SEED_IG_PREFIX}juan_story",
@@ -518,7 +515,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             call_day=7,
             pago=2000.0,
             ingresos=2000.0,
-            programa=prog_elite,
+            programa=prog_c,
             content_url=yt1.url or "",
         )
         _lead(
@@ -544,6 +541,30 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
             status="Nuevo",
             day_offset=7,
         )
+
+        flush()
+        for lead_row, monto in pending_payments:
+            cobro = (
+                lead_row.call.date()
+                if lead_row.call
+                else lead_row.agendo.date()
+                if lead_row.agendo
+                else date.today()
+            )
+            LeadPayment(
+                user_id=uid,
+                lead_id=int(lead_row.id),
+                monto=monto,
+                fecha_cobro=cobro,
+                member_id=closer_id,
+                concepto="Seña",
+                metodo="Transferencia",
+                nota=SEED_TAG,
+            )
+            lead_row.precio_contrato = monto
+            lead_row.contrato_pendiente = False
+            flush()
+            recalc_lead_money(lead_row)
 
         # ── Reportes setter (distribuidos en el mes) ──
         setter_days = [
@@ -624,7 +645,7 @@ def seed_all(*, user_id: int | None = None, force: bool = False) -> None:
 
     print(
         f"Seed OK — user_id={uid}, mes={y}-{m:02d}: "
-        f"3 reels, 3 historias, 2 videos YT, 9 leads, equipo, programas, reportes. "
+        f"3 reels, 3 historias, 2 videos YT, 9 leads, equipo, reportes. "
         f"Para revertir: python seed.py --clear"
     )
 
@@ -638,7 +659,7 @@ def seed_bio_leads(*, user_id: int | None = None, force: bool = False) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Datos de prueba ATV MKT")
+    parser = argparse.ArgumentParser(description="Datos de prueba ATV Soft")
     parser.add_argument("--force", action="store_true", help="Borra demo previo y recrea")
     parser.add_argument("--clear", action="store_true", help="Elimina solo datos [seed_demo]")
     parser.add_argument("--user-id", type=int, default=None, help="ID de usuario (default: primero en BD)")
